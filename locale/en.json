@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Rewind",
+    "description": "Git working-tree checkpoints and in-place conversation rewind for the current session.",
+    "detail": "docs/DETAIL.md"
+  }
+}
