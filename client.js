@@ -7,7 +7,7 @@ window.__ModuleLoader__.load({
     const TURNS = 'turnOutline'
 
     const zh = {
-      title: '回退',
+      title: '倒带',
       intro: '把文件、对话或上下文压缩到更早的轮次。',
       checkpoints: '检查点',
       empty: '还没有可回退的轮次。',
@@ -18,13 +18,13 @@ window.__ModuleLoader__.load({
       compactBefore: '压缩此前',
       compactAfter: '压缩此后',
       modeLabel: '操作方式',
-      filesHint: '恢复该轮开始时的整棵 Git 工作树；此后经 shell 或手动产生的改动也会一并还原，.gitignore 忽略的文件除外。',
-      conversationHint: '在当前会话内收缩模型上下文；历史仍保留在日志与转录中。',
-      compactBeforeHint: '把该轮之前的对话压成摘要；该轮及之后的原文保留。',
-      compactAfterHint: '把该轮及之后的对话压成摘要；之前的原文保留。',
-      cacheHint: 'Prompt 缓存不受影响：既有请求前缀不会被重写；回退只追加一个不产生模型消息的切点。',
-      compactCacheHint: '压缩会改写被替换的那段上下文，后续请求需要重建这段缓存；后台任务不受影响。',
-      keepRunning: '后台任务、子代理和进程不会被取消；它们仍在原会话继续运行。',
+      filesHint: '恢复此轮开始时的整棵 Git 工作树；此后经 shell 或手动产生的改动也会一并还原，.gitignore 忽略的文件除外。',
+      conversationHint: '回退此轮及之后的对话；历史仍保留在日志中。',
+      compactBeforeHint: '把此轮之前的对话压成摘要；此轮及之后的原文保留。',
+      compactAfterHint: '把此轮及之后的对话压成摘要；之前的原文保留。',
+      cacheHint: 'Prompt 缓存不受影响：既有请求前缀不会被重写。',
+      compactCacheHint: '压缩会改写被替换的那段上下文，后续请求需要重建这段缓存。',
+      keepRunning: '后台任务、子代理和进程不会受影响。',
       restoreWriters: '正在运行的任务可能已在检查点之后写入文件，本次恢复会连同这些写入一起还原。',
       busyRunning: '当前轮次仍在运行；请先停止它再回退，后台任务不受影响。',
       cancel: '取消',
@@ -44,16 +44,16 @@ window.__ModuleLoader__.load({
       failed: '回退失败：{message}',
       compactFailed: '压缩失败',
       failedGeneric: '回退失败。',
-      filesHidden: '该轮没有可恢复的文件变更，已隐藏文件选项。',
-      compactedHint: '该轮已被压缩；文件可原地恢复，对话回退会在当前会话重放压缩前的历史。',
-      replayHint: '回退会在当前会话里重放压缩前的历史（不新建会话）；后台任务不受影响。',
-      replayCacheHint: '重放会改写该段上下文，后续请求需要重建这段缓存。',
-      filesDetecting: '正在检查该轮的文件变更…',
+      filesHidden: '此轮没有可恢复的文件变更，已隐藏文件选项。',
+      compactedHint: '此轮已被压缩；文件可原地恢复，对话回退会在当前会话重放压缩前的历史。',
+      replayHint: '回退会在当前会话里重放压缩前的历史。',
+      replayCacheHint: '重放会改写此段上下文，后续请求需要重建这段缓存。',
+      filesDetecting: '正在检查此轮的文件变更…',
       select: '选择要回退到的轮次',
       markerTitle: '已回退到第 {turn} 轮之前',
-      markerBody: '该轮及之后的消息已从转录和模型上下文中隐藏；后台任务仍在原会话继续运行。',
+      markerBody: '此轮及之后的消息已从转录和模型上下文中隐藏；后台任务仍在原会话继续运行。',
       filesToastTitle: '已恢复第 {turn} 轮的文件',
-      filesToastBody: '工作树已恢复到该轮开始时的状态；对话未变。',
+      filesToastBody: '工作树已恢复到此轮开始时的状态；对话未变。',
       compactBeforeToast: '已压缩第 {turn} 轮之前的对话',
       compactAfterToast: '已压缩第 {turn} 轮及之后的对话',
       compactToastBody: '已用摘要替换 {items} 项历史（约 {tokens} tokens）。',
@@ -133,14 +133,13 @@ window.__ModuleLoader__.load({
       }
     }
 
-    /** Human-prompt turns of one turn-outline value, newest first. */
+    /** Human-prompt turns of one turn-outline value, oldest first. */
     function normalizeTurns(outline) {
       if (!Array.isArray(outline)) return []
       return outline
         .filter(entry => entry && typeof entry.turn === 'number' && typeof entry.seq === 'number'
           && typeof entry.prompt === 'string' && entry.prompt !== '')
         .map(entry => ({ turn: entry.turn, seq: entry.seq, prompt: entry.prompt }))
-        .reverse()
     }
 
     /** Turns opened by this plugin for an internal replay or undo. */
@@ -198,7 +197,7 @@ window.__ModuleLoader__.load({
     function oldestSurfaceTurn(turns, compacted, turn) {
       if (!Array.isArray(turns) || typeof turn !== 'number') return false
       const surface = turns.filter(row => !compacted.has(row.turn))
-      return surface.length > 0 && surface[surface.length - 1].turn === turn
+      return surface.length > 0 && surface[0].turn === turn
     }
 
     /** Command line the modal submits for one selection. */
@@ -741,10 +740,10 @@ window.__ModuleLoader__.load({
 
       React.useEffect(() => {
         if (!modal.open) return undefined
-        let rows = null
+        let rows
         try { rows = props.loadTurns(modal.sessionId) } catch { rows = null }
         setTurns(rows)
-        setTurn(rows && rows.length > 0 ? rows[0].turn : null)
+        setTurn(rows && rows.length > 0 ? rows[rows.length - 1].turn : null)
         setFileStates(new Map())
         setCompactedTurns(new Set())
         setListPending(true)
@@ -811,7 +810,7 @@ window.__ModuleLoader__.load({
           if (turn !== null) setTurn(null)
           return
         }
-        if (turn === null || !turns.some(row => row.turn === turn)) setTurn(turns[0].turn)
+        if (turn === null || !turns.some(row => row.turn === turn)) setTurn(turns[turns.length - 1].turn)
       }, [modal.open, turns, turn])
 
       const compacted = turn !== null && compactedTurns.has(turn)

@@ -16,7 +16,7 @@ import { locateWorkspace } from './git/workspace.js'
 import { snapshotTree } from './git/snapshot.js'
 import { workspaceKey } from './paths.js'
 import type { Git } from './git/runner.js'
-import { commitFile, initRepo, NodeGit, tempDir } from '../test/git-support.js'
+import { commitFile, initRepo, NodeGit, rewriteFile, tempDir } from '../test/git-support.js'
 
 const T0 = 1_800_000_000_000
 const logger = { info: vi.fn(), warn: vi.fn() }
@@ -300,7 +300,7 @@ describe('runRewindCommand', () => {
     const workspace = await locateWorkspace(git, repo.root, async root => join(storageDir, workspaceKey(root)), repo.signal, storageDir)
     if (workspace === null) throw new Error('repo not located')
     const beforeTree = await snapshotTree(git, workspace, repo.signal)
-    await writeFile(join(repo.root, 'a.txt'), 'two\n')
+    await rewriteFile(repo, 'a.txt', 'two\n')
     await writeFile(join(repo.root, 'b.txt'), 'changed\n')
     await writeFile(join(repo.root, 'c.txt'), 'new\n')
 
@@ -343,7 +343,7 @@ describe('runRewindCommand', () => {
     const workspace = await locateWorkspace(git, repo.root, async root => join(storageDir, workspaceKey(root)), repo.signal, storageDir)
     if (workspace === null) throw new Error('repo not located')
     const beforeTree = await snapshotTree(git, workspace, repo.signal)
-    await writeFile(join(repo.root, 'a.txt'), 'two\n')
+    await rewriteFile(repo, 'a.txt', 'two\n')
 
     const session = makeSession(twoTurns(), { cwd: repo.root })
     const deps = makeDeps(session.snapshotEvents(), {
@@ -372,8 +372,8 @@ describe('runRewindCommand', () => {
     const workspace = await locateWorkspace(git, repo.root, async root => join(storageDir, workspaceKey(root)), repo.signal, storageDir)
     if (workspace === null) throw new Error('repo not located')
     const beforeTree = await snapshotTree(git, workspace, repo.signal)
-    await writeFile(join(repo.root, 'a.txt'), 'two\n')
-    await writeFile(join(repo.root, 'b.txt'), 'two\n')
+    await rewriteFile(repo, 'a.txt', 'two\n')
+    await rewriteFile(repo, 'b.txt', 'two\n')
 
     const session = makeSession(twoTurns(), { cwd: repo.root })
     const deps = makeDeps(session.snapshotEvents(), {
@@ -438,7 +438,7 @@ describe('runRewindCommand', () => {
       }
     }
     expect((await read()).turns[1]).toMatchObject({ turn: 2, files: 'none' })
-    await writeFile(join(repo.root, 'a.txt'), 'two\n')
+    await rewriteFile(repo, 'a.txt', 'two\n')
     expect((await read()).turns[1]).toMatchObject({ turn: 2, files: 'changed' })
   })
 
@@ -790,7 +790,7 @@ describe('runRewindCommand', () => {
     const workspace = await locateWorkspace(git, repo.root, async root => join(storageDir, workspaceKey(root)), repo.signal, storageDir)
     if (workspace === null) throw new Error('repo not located')
     const beforeTree = await snapshotTree(git, workspace, repo.signal)
-    await writeFile(join(repo.root, 'a.txt'), 'two\n')
+    await rewriteFile(repo, 'a.txt', 'two\n')
     const session = makeSession(twoTurns(), { cwd: repo.root })
     const checkpoint: Checkpoint = {
       turn: 2,
@@ -824,7 +824,7 @@ describe('runRewindCommand', () => {
     const workspace = await locateWorkspace(git, repo.root, async root => join(storageDir, workspaceKey(root)), repo.signal, storageDir)
     if (workspace === null) throw new Error('repo not located')
     const beforeTree = await snapshotTree(git, workspace, repo.signal)
-    await writeFile(join(repo.root, 'a.txt'), 'two\n')
+    await rewriteFile(repo, 'a.txt', 'two\n')
     const session = makeSession(twoTurns(), { cwd: repo.root })
     const checkpoint: Checkpoint = {
       turn: 2,

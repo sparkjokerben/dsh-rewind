@@ -1,6 +1,6 @@
 {
   "name": "@gooftoken/dsh-rewind",
-  "version": "0.1.0",
+  "version": "1.1.0",
   "description": "DeepSeek Harness plugin: Git working-tree checkpoints and in-place conversation rewind.",
   "license": "MIT",
   "repository": {
@@ -63,10 +63,13 @@
   "scripts": {
     "build": "tsdown && tsc -p tsconfig.build.json",
     "prepare": "npm run build",
-    "typecheck": "tsc --noEmit --pretty false",
     "test:dist": "node ./scripts/smoke-entry.mjs",
+    "typecheck": "tsc --noEmit --pretty false",
     "test": "vitest",
     "test:run": "vitest run"
+  },
+  "nx": {
+    "includedScripts": []
   },
   "dependencies": {
     "@deepseek-ai/schemastery": "^3.19.0"

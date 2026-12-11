@@ -1,6 +1,6 @@
 /** Test-only Git adapter over the Node child_process module. */
 import { spawn } from 'node:child_process'
-import { mkdtemp, writeFile } from 'node:fs/promises'
+import { mkdtemp, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Git, GitOptions, GitResult } from '../src/git/runner.js'
@@ -63,6 +63,18 @@ export async function initRepo(): Promise<TempRepo> {
   await git.run(['config', 'user.name', 'Rewind Test'], { cwd: root, signal })
   await git.run(['config', 'commit.gpgsign', 'false'], { cwd: root, signal })
   return { root, git, signal }
+}
+
+/**
+ * Rewrite one work-tree file and move its mtime to the next second.
+ * Git compares stat at second resolution, so an equal-size rewrite landing in
+ * the same second as the index entry is otherwise reported as unchanged.
+ */
+export async function rewriteFile(repo: TempRepo, path: string, content: string): Promise<void> {
+  const file = join(repo.root, path)
+  await writeFile(file, content)
+  const next = new Date(Date.now() + 1_000)
+  await utimes(file, next, next)
 }
 
 /** Write and stage one file, then commit everything staged. */

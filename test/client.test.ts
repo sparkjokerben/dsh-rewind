@@ -36,7 +36,7 @@ function loadModule() {
 }
 
 describe('rewind client helpers', () => {
-  it('normalizes outline rows to human-prompt turns, newest first', () => {
+  it('normalizes outline rows to human-prompt turns, oldest first', () => {
     const { normalizeTurns } = loadModule().__test
     expect(normalizeTurns([
       { turn: 1, seq: 0, prompt: 'first', response: 'r' },
@@ -44,8 +44,8 @@ describe('rewind client helpers', () => {
       { turn: 3, seq: 6, prompt: 'third', response: 'r' },
       null,
     ])).toEqual([
-      { turn: 3, seq: 6, prompt: 'third' },
       { turn: 1, seq: 0, prompt: 'first' },
+      { turn: 3, seq: 6, prompt: 'third' },
     ])
     expect(normalizeTurns(undefined)).toEqual([])
   })
@@ -112,7 +112,7 @@ describe('rewind client helpers', () => {
 
   it('measures "compact before" from the oldest turn still on the surface', () => {
     const { oldestSurfaceTurn } = loadModule().__test
-    const rows = [{ turn: 4 }, { turn: 3 }, { turn: 2 }, { turn: 1 }]
+    const rows = [{ turn: 1 }, { turn: 2 }, { turn: 3 }, { turn: 4 }]
     expect(oldestSurfaceTurn(rows, new Set([1, 2, 3]), 4)).toBe(true)
     expect(oldestSurfaceTurn(rows, new Set([1, 2]), 4)).toBe(false)
     expect(oldestSurfaceTurn(rows, new Set([1, 2]), 3)).toBe(true)

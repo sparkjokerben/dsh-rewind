@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest'
 import { removeWorktreePaths, restoreTreePaths, snapshotTree, changedPaths, gitlinkPaths } from '../src/git/snapshot.js'
 import { locateWorkspace } from '../src/git/workspace.js'
 import { workspaceKey } from '../src/paths.js'
-import { commitFile, initRepo, tempDir } from './git-support.js'
+import { commitFile, initRepo, rewriteFile, tempDir } from './git-support.js'
 
 /** Hash of the repository's own index, to prove snapshots never write it. */
 async function indexDigest(root: string): Promise<string> {
@@ -48,7 +48,7 @@ describe('git checkpoints', () => {
 
     const checkpoint = await snapshotTree(repo.git, workspace, repo.signal)
 
-    await writeFile(join(repo.root, 'a.txt'), 'two\n')
+    await rewriteFile(repo, 'a.txt', 'two\n')
     await unlink(join(repo.root, 'b.txt'))
     await writeFile(join(repo.root, 'c.txt'), 'see\n')
     const current = await snapshotTree(repo.git, workspace, repo.signal)
