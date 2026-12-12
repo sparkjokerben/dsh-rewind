@@ -5,9 +5,10 @@ import { describe, expect, it, vi } from 'vitest'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { CommandInvocation } from '@deepseek-ai/dsh-commands'
 import { createAssistantMessage, createToolResultMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
-import { adoptSessionEvent, KNOWN_SESSION_EVENT_TYPES, Session, type SessionEvent, type SessionId } from '@deepseek-ai/dsh-session'
+import { adoptSessionEvent, KNOWN_SESSION_EVENT_TYPES, Session, type SessionEvent, type SessionId, type SessionSeq } from '@deepseek-ai/dsh-session'
 import { assertReleasedV4Relationships } from '@deepseek-ai/dsh-session-format-v3-to-v4'
 import { deriveTurns, runRewindCommand, type RewindCommandDeps } from './command.js'
+import { appendReplay } from './replay.js'
 import type { LlmLike, TokenMeterLike } from './compaction.js'
 import type { CheckpointStore } from './store.js'
 import type { Checkpoint, UndoRecord } from './types.js'
@@ -559,15 +560,208 @@ describe('runRewindCommand', () => {
     expect(compacted.kind).toBe('success')
     const replayed = await runRewindCommand(deps(), makeInvocation(session, 'apply 2 --conversation').invocation)
     expect(replayed.kind).toBe('success')
-    // The first rebuilt message replaces the compacted tail; no marker.
-    expect(session.surface.nodes).toHaveLength(1)
+    // An empty cut replaces the compacted tail; the rebuilt prompt is an
+    // append-surface copy the native Chat can render.
+    expect(session.surface.nodes).toHaveLength(2)
     const messages = session.deriveMessages()
     expect(messages.map(message => message.role)).toEqual(['user'])
     expect(JSON.stringify(messages[0]!.content)).toContain('first prompt')
-    const marker = session.snapshotEvents().at(-1)!
-    expect(marker.type).toBe('user/message')
-    expect((marker.data as { source: { kind: string; turn: number; cut: number } }).source)
-      .toMatchObject({ kind: 'rewind-replay', turn: 2, cut: 3 })
+    const head = session.eventAt(session.surface.nodes[0]!)!
+    expect(head.type).toBe('developer/message')
+    expect(head.type === 'developer/message'
+      ? (head.data.message.source as { kind: string; turn: number; cut: number })
+      : {}).toMatchObject({ kind: 'rewind-cut', turn: 2, cut: 3 })
+    const copy = session.snapshotEvents().at(-3)!
+    expect(copy.type).toBe('user/message')
+    expect((copy.data as { source: { kind: string } }).source).toMatchObject({ kind: 'user' })
+    expect(copy.surfaceOp).toBe('append')
+    assertReloadable(session)
+  })
+
+  it('puts each copied source turn in its own envelope step', async () => {
+    const events = [
+      { type: 'turn/start', seq: 0, time: T0, data: { turn: 1 } },
+      userEvent(1, T0 + 1, 'first prompt'),
+      { type: 'step/start', seq: 2, time: T0 + 2, data: { turn: 1, step: 1 } },
+      { type: 'assistant/message', seq: 3, time: T0 + 3, surfaceOp: 'append' as const, data: {
+        turn: 1, step: 1,
+        message: createAssistantMessage({ content: [{ type: 'text', text: 'first answer' }], source: { provider: 'test-provider', model: 'test-model' } }),
+        stream: [],
+      } },
+      { type: 'step/end', seq: 4, time: T0 + 4, data: { turn: 1, step: 1 } },
+      { type: 'turn/end', seq: 5, time: T0 + 5, data: { turn: 1 } },
+      { type: 'turn/start', seq: 6, time: T0 + 6, data: { turn: 2 } },
+      userEvent(7, T0 + 7, 'second prompt'),
+      { type: 'step/start', seq: 8, time: T0 + 8, data: { turn: 2, step: 1 } },
+      { type: 'assistant/message', seq: 9, time: T0 + 9, surfaceOp: 'append' as const, data: {
+        turn: 2, step: 1,
+        message: createAssistantMessage({ content: [{ type: 'text', text: 'second answer' }], source: { provider: 'test-provider', model: 'test-model' } }),
+        stream: [],
+      } },
+      { type: 'step/end', seq: 10, time: T0 + 10, data: { turn: 2, step: 1 } },
+      { type: 'turn/end', seq: 11, time: T0 + 11, data: { turn: 2 } },
+      { type: 'turn/start', seq: 12, time: T0 + 12, data: { turn: 3 } },
+      userEvent(13, T0 + 13, 'third prompt'),
+      { type: 'turn/end', seq: 14, time: T0 + 14, data: { turn: 3 } },
+    ]
+    const session = makeSession(events)
+    const deps = () => makeDeps(session.snapshotEvents(), { llm: fakeLlm(), tokenMeter: fakeMeter() })
+    expect((await runRewindCommand(deps(), makeInvocation(session, 'apply 2 --compact-before').invocation)).kind).toBe('success')
+    const rewound = makeInvocation(session, 'apply 3 --conversation')
+    expect((await runRewindCommand(deps(), rewound.invocation)).kind).toBe('success')
+    const appended = session.snapshotEvents()
+    const synthetic = appended
+      .filter(event => event.type === 'turn/start' && (event.data as { rewindReplay?: boolean }).rewindReplay === true).at(-1)! as SessionEvent
+    const turn = (synthetic.data as { turn: number }).turn
+    const steps = appended
+      .filter(event => event.type === 'step/start' && (event.data as { turn?: number }).turn === turn)
+      .map(event => (event.data as { step: number }).step)
+    expect(steps).toEqual([1, 2])
+    const copies = appended
+      .filter(event => event.type === 'assistant/message'
+        && (event.data as { turn?: number }).turn === turn
+        && String((event.data as { message: { id: string } }).message.id).startsWith('rewind-replay-'))
+      .map(event => (event.data as { step: number }).step)
+    expect(copies).toEqual([1, 2])
+    const messages = session.deriveMessages()
+    expect(messages.map(message => message.role)).toEqual(['user', 'assistant', 'user', 'assistant'])
+    expect(JSON.stringify(messages[1]!.content)).toContain('first answer')
+    expect(JSON.stringify(messages[3]!.content)).toContain('second answer')
+    assertReloadable(session)
+  })
+
+  it('keeps copied tool calls inside their source envelope step', async () => {
+    const call = (id: string) => ({ type: 'tool-call' as const, id: id as never, name: 'demo', arguments: '{}' })
+    const result = (seq: number, callId: string, turn: number) => ({
+      type: 'tool/result', seq, time: T0 + seq, surfaceOp: 'append' as const,
+      data: { turn, step: 1, message: createToolResultMessage({ callId: callId as never, content: [{ type: 'text', text: 'tool ok' }], isError: false }) },
+    })
+    const events = [
+      { type: 'turn/start', seq: 0, time: T0, data: { turn: 1 } },
+      userEvent(1, T0 + 1, 'first prompt'),
+      { type: 'step/start', seq: 2, time: T0 + 2, data: { turn: 1, step: 1 } },
+      { type: 'assistant/message', seq: 3, time: T0 + 3, surfaceOp: 'append' as const, data: {
+        turn: 1, step: 1,
+        message: createAssistantMessage({ content: [call('call-1')], source: { provider: 'test-provider', model: 'test-model' } }),
+        stream: [],
+      } },
+      { type: 'tool/call', seq: 4, time: T0 + 4, data: { turn: 1, step: 1, callId: 'call-1', name: 'demo', arguments: '{}' } },
+      result(5, 'call-1', 1),
+      { type: 'step/end', seq: 6, time: T0 + 6, data: { turn: 1, step: 1 } },
+      { type: 'turn/end', seq: 7, time: T0 + 7, data: { turn: 1 } },
+      { type: 'turn/start', seq: 8, time: T0 + 8, data: { turn: 2 } },
+      userEvent(9, T0 + 9, 'second prompt'),
+      { type: 'step/start', seq: 10, time: T0 + 10, data: { turn: 2, step: 1 } },
+      { type: 'assistant/message', seq: 11, time: T0 + 11, surfaceOp: 'append' as const, data: {
+        turn: 2, step: 1,
+        message: createAssistantMessage({ content: [call('call-2')], source: { provider: 'test-provider', model: 'test-model' } }),
+        stream: [],
+      } },
+      { type: 'tool/call', seq: 12, time: T0 + 12, data: { turn: 2, step: 1, callId: 'call-2', name: 'demo', arguments: '{}' } },
+      result(13, 'call-2', 2),
+      { type: 'step/end', seq: 14, time: T0 + 14, data: { turn: 2, step: 1 } },
+      { type: 'turn/end', seq: 15, time: T0 + 15, data: { turn: 2 } },
+      { type: 'turn/start', seq: 16, time: T0 + 16, data: { turn: 3 } },
+      userEvent(17, T0 + 17, 'third prompt'),
+      { type: 'turn/end', seq: 18, time: T0 + 18, data: { turn: 3 } },
+    ]
+    const session = makeSession(events)
+    const deps = () => makeDeps(session.snapshotEvents(), { llm: fakeLlm(), tokenMeter: fakeMeter() })
+    expect((await runRewindCommand(deps(), makeInvocation(session, 'apply 2 --compact-before').invocation)).kind).toBe('success')
+    expect((await runRewindCommand(deps(), makeInvocation(session, 'apply 3 --conversation').invocation)).kind).toBe('success')
+    const appended = session.snapshotEvents()
+    const synthetic = appended
+      .filter(event => event.type === 'turn/start' && (event.data as { rewindReplay?: boolean }).rewindReplay === true).at(-1)! as SessionEvent
+    const turn = (synthetic.data as { turn: number }).turn
+    const calls = appended
+      .filter(event => event.type === 'tool/call' && (event.data as { turn?: number }).turn === turn)
+      .map(event => {
+        const data = event.data as { callId: string; step: number }
+        return [data.callId, data.step]
+      })
+    expect(calls).toEqual([['call-1', 1], ['call-2', 2]])
+    const results = appended
+      .filter(event => event.type === 'tool/result' && (event.data as { turn?: number }).turn === turn)
+      .map(event => {
+        const data = event.data as { message: { toolCallId: string }; step: number }
+        return [data.message.toolCallId, data.step]
+      })
+    expect(results).toEqual([['call-1', 1], ['call-2', 2]])
+    expect(session.deriveMessages().map(message => message.role)).toEqual(['user', 'assistant', 'tool', 'user', 'assistant', 'tool'])
+    assertReloadable(session)
+  })
+
+  it('splits a replay of earlier copies by their ultimate source steps', () => {
+    const message = (seq: number, role: 'user' | 'assistant', text: string, id: string, turn?: number, step?: number) => {
+      if (role === 'user') {
+        return { type: 'user/message', seq, time: T0 + seq, surfaceOp: 'append' as const,
+          data: { id, role, content: [{ type: 'text', text }], source: { kind: 'user' } } }
+      }
+      const assistant = createAssistantMessage({
+        content: [{ type: 'text', text }],
+        source: { provider: 'test-provider', model: 'test-model' },
+      })
+      return { type: 'assistant/message', seq, time: T0 + seq, surfaceOp: 'append' as const,
+        data: { turn, step, message: { ...assistant, id }, stream: [] } }
+    }
+    const events = [
+      { type: 'turn/start', seq: 0, time: T0, data: { turn: 1 } },
+      { type: 'step/start', seq: 1, time: T0 + 1, data: { turn: 1, step: 1 } },
+      message(2, 'user', 'prompt 1', 'user-2'),
+      message(3, 'assistant', 'answer 1', 'assistant-3', 1, 1),
+      { type: 'step/end', seq: 4, time: T0 + 4, data: { turn: 1, step: 1 } },
+      { type: 'turn/end', seq: 5, time: T0 + 5, data: { turn: 1 } },
+      { type: 'turn/start', seq: 6, time: T0 + 6, data: { turn: 2 } },
+      { type: 'step/start', seq: 7, time: T0 + 7, data: { turn: 2, step: 1 } },
+      message(8, 'user', 'prompt 2', 'user-8'),
+      message(9, 'assistant', 'answer 2', 'assistant-9', 2, 1),
+      { type: 'step/end', seq: 10, time: T0 + 10, data: { turn: 2, step: 1 } },
+      { type: 'turn/end', seq: 11, time: T0 + 11, data: { turn: 2 } },
+      { type: 'compaction/start', seq: 12, time: T0 + 12, data: { compactionId: 'c1', turn: null } },
+      { type: 'compaction/summary', seq: 13, time: T0 + 13, data: { compactionId: 'c1', turn: null, summary: [{ type: 'text', text: 'sum' }], shadowedRange: { start: 2, end: 9 }, shadowedSeqs: [2, 3, 8, 9], shadowedTokenCount: 1 } },
+      { type: 'user/message', seq: 14, time: T0 + 14,
+        surfaceOp: { op: 'replace', startSeq: 2, endSeq: 9 },
+        sourceEventSeqs: [2, 3, 8, 9],
+        data: { id: 'checkpoint-14', role: 'user', content: [{ type: 'text', text: 'checkpoint' }], source: { kind: 'compact-checkpoint', compactionId: 'c1' } } },
+      { type: 'compaction/end', seq: 15, time: T0 + 15, data: { compactionId: 'c1', turn: null } },
+      { type: 'turn/start', seq: 16, time: T0 + 16, data: { turn: 3, rewindReplay: true } },
+      { type: 'step/start', seq: 17, time: T0 + 17, data: { turn: 3, step: 1 } },
+      { type: 'developer/message', seq: 18, time: T0 + 18,
+        surfaceOp: { op: 'replace', startSeq: 14, endSeq: 14 },
+        sourceEventSeqs: [14],
+        data: { turn: 3, step: 1, message: { id: 'rewind-replay-cut-a', role: 'developer', content: [], source: { kind: 'rewind-cut', turn: 2, cut: 6 } } } },
+      { type: 'user/message', seq: 19, time: T0 + 19, surfaceOp: 'append',
+        data: { id: 'rewind-replay-2-a', role: 'user', content: [{ type: 'text', text: 'prompt 1' }], source: { kind: 'user' } } },
+      message(20, 'assistant', 'answer 1', 'rewind-replay-3-b', 3, 1),
+      { type: 'user/message', seq: 21, time: T0 + 21, surfaceOp: 'append',
+        data: { id: 'rewind-replay-8-c', role: 'user', content: [{ type: 'text', text: 'prompt 2' }], source: { kind: 'user' } } },
+      message(22, 'assistant', 'answer 2', 'rewind-replay-9-d', 3, 1),
+      { type: 'step/end', seq: 23, time: T0 + 23, data: { turn: 3, step: 1 } },
+      { type: 'turn/end', seq: 24, time: T0 + 24, data: { turn: 3 } },
+    ]
+    const session = makeSession(events)
+    const before = session.snapshotEvents()
+    appendReplay(session, {
+      turn: 2,
+      cut: 6,
+      copies: before.filter(event => event.seq >= 19 && event.seq <= 22),
+      shadowed: [18, 19, 20, 21, 22] as SessionSeq[],
+    }, T0 + 30)
+    const appended = session.snapshotEvents()
+    const synthetic = appended
+      .filter(event => event.type === 'turn/start' && (event.data as { rewindReplay?: boolean }).rewindReplay === true).at(-1)! as SessionEvent
+    const turn = (synthetic.data as { turn: number }).turn
+    const steps = appended
+      .filter(event => event.type === 'step/start' && (event.data as { turn?: number }).turn === turn)
+      .map(event => (event.data as { step: number }).step)
+    expect(steps).toEqual([1, 2])
+    const copies = appended
+      .filter(event => event.type === 'assistant/message'
+        && (event.data as { turn?: number }).turn === turn
+        && String((event.data as { message: { id: string } }).message.id).startsWith('rewind-replay-'))
+      .map(event => (event.data as { step: number }).step)
+    expect(copies).toEqual([1, 2])
+    expect(session.deriveMessages().map(item => item.role)).toEqual(['user', 'assistant', 'user', 'assistant'])
     assertReloadable(session)
   })
 

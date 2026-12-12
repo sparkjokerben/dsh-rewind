@@ -3,12 +3,11 @@
  *
  * DSH's surface fold cannot un-shadow a replaced range, so the only way to
  * return to a pre-compaction turn inside the same Session is to rebuild the
- * prefix: the first rebuilt user message replaces the compacted tail, and the
- * rest are appended after it. When the first rebuilt node cannot be the
- * replacement (nothing to rebuild, or an assistant-first cut), an empty
- * developer cut node replaces the tail instead. Either head carries a local
- * source marker so the browser can hide the old tail and the fresh copies
- * without a separate surface marker.
+ * prefix. An empty developer cut node replaces the compacted tail and every
+ * rebuilt message is appended after it as a fresh append-surface copy, so the
+ * native Chat can render user copies; the head carries a local source marker
+ * so the browser can hide the old tail and the copies without a separate
+ * surface marker. Copies keep their original message source.
  */
 import type { MessageId } from '@deepseek-ai/dsh-llm/brand'
 import type { Message } from '@deepseek-ai/dsh-llm/message'
@@ -30,9 +29,7 @@ export interface ReplayPlan {
   turn: number
   /** Seq of the target turn's `turn/start`; the transcript range starts here. */
   cut: number
-  /** First desired surface event when it can carry the replacement; null for the cut-node fallback. */
-  pivot: SessionEvent | null
-  /** Remaining desired surface events, appended in surface order. */
+  /** Desired surface events appended after the empty cut head, in surface order. */
   copies: readonly SessionEvent[]
   /** Current surface suffix the head replaces, in surface order. */
   shadowed: readonly SessionSeq[]
@@ -134,16 +131,13 @@ export function planReplay(
     && desiredConversation[common] === currentConversation[common]) common += 1
   const desiredTail = desiredConversation.slice(common)
   const currentTail = currentConversation.slice(common)
-  const first = desiredTail.length === 0 ? undefined : lookup(desiredTail[0]!)
-  // The first rebuilt message replaces the tail only when it is a user
-  // message. Otherwise (an assistant-first cut or nothing to rebuild) use the
-  // empty developer cut node and append every rebuilt message after it.
-  const pivot = first?.type === 'user/message' ? first : null
+  // Every rebuilt message is appended after an empty developer cut node: an
+  // appended user copy is a normal append-surface message the native Chat
+  // renders, while a replacement-origin pivot has no user row to render.
   return {
     turn,
     cut,
-    pivot,
-    copies: (pivot === null ? desiredTail : desiredTail.slice(1)).map(lookup),
+    copies: desiredTail.map(lookup),
     shadowed: currentTail,
   }
 }
@@ -153,18 +147,17 @@ function replayMessageId(original: unknown, seq: number): MessageId {
   return `rewind-replay-${String(seq)}-${String(original)}` as MessageId
 }
 
-/** Clone one projected message with a fresh identity and optional source override. */
-function copyMessage(message: Message, seq: number, source?: unknown): Message {
+/** Clone one projected message with a fresh identity, keeping its source. */
+function copyMessage(message: Message, seq: number): Message {
   const copy = structuredClone(message) as unknown as Record<string, unknown>
   copy['id'] = replayMessageId(copy['id'], seq)
-  if (source !== undefined) copy['source'] = source
   return copy as unknown as Message
 }
 
 /** Clone one surface event (with its projected message) into an append input. */
 function copyInput(event: SessionEvent, projected: Message): SessionEventInput {
   if (event.type === 'user/message') {
-    const message = copyMessage(projected, event.seq as number, { kind: 'user' })
+    const message = copyMessage(projected, event.seq as number)
     return ['user/message', message, { surfaceOp: 'append' }] as unknown as SessionEventInput
   }
   const data = structuredClone(event.data) as Record<string, unknown>
@@ -213,6 +206,96 @@ function nextTurn(events: readonly SessionEvent[]): number {
   return last + 1
 }
 
+/**
+ * Enclosing turn and step of each log event. An event logged before the
+ * turn's first step/start (an older log shape) belongs to that first step;
+ * a turn that never opens a step uses step 0.
+ */
+function positionsOf(events: readonly SessionEvent[]): Map<number, string> {
+  const positions = new Map<number, string>()
+  let turn: number | undefined
+  let step: number | undefined
+  let pending: number[] = []
+  const flush = (): void => {
+    if (turn === undefined) return
+    for (const seq of pending) positions.set(seq, `${turn}:${step ?? 0}`)
+    pending = []
+  }
+  for (const event of events) {
+    if (event.type === 'turn/start') {
+      if (turn !== undefined) flush()
+      turn = event.data.turn
+      step = undefined
+      continue
+    }
+    if (event.type === 'step/start') {
+      step = event.data.step
+      flush()
+      positions.set(event.seq as number, `${turn ?? 0}:${step}`)
+      continue
+    }
+    if (event.type === 'step/end') {
+      flush()
+      step = undefined
+      continue
+    }
+    if (event.type === 'turn/end') {
+      if (event.data.turn === turn) {
+        flush()
+        turn = undefined
+        step = undefined
+      }
+      continue
+    }
+    if (turn === undefined) continue
+    if (step === undefined) pending.push(event.seq as number)
+    else positions.set(event.seq as number, `${turn}:${step}`)
+  }
+  return positions
+}
+
+/** Original seq encoded in a replay copy's message id. */
+function replayOriginOfEvent(event: SessionEvent): number | undefined {
+  const data = event.data as Record<string, unknown>
+  const message = event.type === 'user/message'
+    ? data
+    : data['message'] as Record<string, unknown> | undefined
+  const id = message === undefined ? undefined : message['id']
+  if (typeof id !== 'string') return undefined
+  const matched = /^rewind-replay-(\d+)-/.exec(id)
+  if (matched === null) return undefined
+  const seq = Number(matched[1])
+  return Number.isSafeInteger(seq) && seq >= 0 ? seq : undefined
+}
+
+/** Follow a copy's id chain to the event it ultimately restores. */
+function replaySourceOf(event: SessionEvent, bySeq: ReadonlyMap<number, SessionEvent>): SessionEvent {
+  let current = event
+  const seen = new Set<number>()
+  while (true) {
+    const seq = replayOriginOfEvent(current)
+    if (seq === undefined || seen.has(seq)) return current
+    const next = bySeq.get(seq)
+    if (next === undefined) return current
+    seen.add(seq)
+    current = next
+  }
+}
+
+/** Native turn:step of the event a copy ultimately restores, when it has one. */
+function logicalKeyOf(
+  event: SessionEvent,
+  bySeq: ReadonlyMap<number, SessionEvent>,
+  positions: ReadonlyMap<number, string>,
+): string | undefined {
+  const source = replaySourceOf(event, bySeq)
+  if (source.type === 'assistant/message') {
+    const data = source.data as { turn?: unknown; step?: unknown }
+    if (typeof data.turn === 'number' && typeof data.step === 'number') return `${data.turn}:${data.step}`
+  }
+  return positions.get(source.seq as number)
+}
+
 /** One replay append member with the internal turn tag ignored by the picker. */
 function envelopeInput(type: 'turn/start' | 'step/start' | 'step/end' | 'turn/end', data: unknown): SessionEventInput {
   return [type, data] as unknown as SessionEventInput
@@ -226,30 +309,29 @@ function toolCallId(message: Message): string | undefined {
 /** Source kind written on the empty cut head of a rebuild. */
 export type ReplayHeadKind = 'rewind-cut' | 'rewind-undo'
 
-/** One appended replay: its replacement head and any synthetic envelope turn. */
+/** One appended replay: its cut head and the synthetic envelope turn. */
 export interface ReplayAppend {
-  /** Seq of the appended replacement message. */
+  /** Seq of the appended cut head. */
   head: SessionSeq
-  /** Synthetic turn opened around the copies; absent when the replay wrote none. */
-  turn?: number
+  /** Synthetic turn opened around the cut head and the copies. */
+  turn: number
 }
 
 /**
- * Append one replay: the first rebuilt user message replaces the compacted
- * tail and the remaining rebuilt messages are appended after it; an empty
- * developer cut node is used when the pivot cannot be the replacement. No
- * separate surface marker is written.
+ * Append one replay: an empty developer cut node replaces the compacted tail
+ * and every rebuilt message is appended after it as a fresh copy. No separate
+ * surface marker is written.
  *
- * Assistant messages and the cut node require an open turn and step, so a
- * replay with either writes a tagged internal turn around the copies. The
- * tag keeps that turn out of the picker and its assistant messages carry the
- * matching tool/call events, so a reload accepts the log.
+ * The cut node and assistant copies require an open turn and step, so the
+ * replay writes a tagged internal turn around the output. The tag keeps that
+ * turn out of the picker and its assistant messages carry the matching
+ * tool/call events, so a reload accepts the log.
  * @param session - live session to append to.
  * @param plan - validated replay plan.
  * @param at - epoch milliseconds of the target turn start.
- * @param headKind - source kind of the fallback cut head; `rewind-undo` marks
- * an undo of the previous rewind instead of a new rewind.
- * @returns the replacement message's seq and the synthetic envelope turn.
+ * @param headKind - source kind of the cut head; `rewind-undo` marks an undo
+ * of the previous rewind instead of a new rewind.
+ * @returns the cut head's seq and the synthetic envelope turn.
  */
 export function appendReplay(
   session: Session,
@@ -266,41 +348,42 @@ export function appendReplay(
     const projected = session.deriveEventMessage(event)
     if (projected !== null) copies.push({ event, projected })
   }
-  const headIsCut = plan.pivot === null
-  const needsEnvelope = headIsCut || copies.some(entry => entry.event.type !== 'user/message')
-  const syntheticTurn = needsEnvelope ? nextTurn(events) : plan.turn
-  const step = needsEnvelope ? 1 : 0
-  const inputs: SessionEventInput[] = []
-  if (needsEnvelope) {
-    inputs.push(envelopeInput('turn/start', { turn: syntheticTurn, rewindReplay: true }))
-    inputs.push(envelopeInput('step/start', { turn: syntheticTurn, step }))
-  }
-  let head: unknown
-  if (plan.pivot !== null) {
-    const projected = session.deriveEventMessage(plan.pivot)
-    if (projected === null) {
-      throw new RewindError('conversation-unavailable',
-        `The first message before turn ${String(plan.turn)} projects to no model message.`)
+  const syntheticTurn = nextTurn(events)
+  const bySeq = new Map<number, SessionEvent>()
+  for (const event of events) bySeq.set(event.seq as number, event)
+  const positions = positionsOf(events)
+  const advertised = new Set<string>()
+  let step = 1
+  let logicalKey: string | undefined
+  const inputs: SessionEventInput[] = [
+    envelopeInput('turn/start', { turn: syntheticTurn, rewindReplay: true }),
+    envelopeInput('step/start', { turn: syntheticTurn, step }),
+  ]
+  // The native Chat keys one Assistant node per turn:step, so every restored
+  // turn/step gets its own envelope step; otherwise later replies in the same
+  // step overwrite earlier ones and vanish from actual history. Nested replays
+  // copy earlier copies, so resolve each chain to its ultimate event.
+  const openSourceStep = (event: SessionEvent): void => {
+    const next = logicalKeyOf(event, bySeq, positions)
+    if (next !== undefined && logicalKey !== undefined && next !== logicalKey) {
+      inputs.push(envelopeInput('step/end', { turn: syntheticTurn, step }))
+      step += 1
+      inputs.push(envelopeInput('step/start', { turn: syntheticTurn, step }))
+      // Tool calls belong to their own source step; the next step starts clean.
+      advertised.clear()
     }
-    head = copyMessage(projected, plan.pivot.seq as number, {
-      kind: 'rewind-replay',
-      turn: plan.turn,
-      cut: plan.cut,
-      at,
-    })
-  } else {
-    head = {
-      turn: syntheticTurn,
-      step,
-      message: {
-        id: `rewind-replay-cut-${randomUUID()}` as MessageId,
-        role: 'developer',
-        content: [],
-        source: { kind: headKind, turn: plan.turn, cut: plan.cut, at },
-      },
-    }
+    if (next !== undefined) logicalKey = next
   }
-  const headType = plan.pivot !== null ? 'user/message' : 'developer/message'
+  const head = {
+    turn: syntheticTurn,
+    step,
+    message: {
+      id: `rewind-replay-cut-${randomUUID()}` as MessageId,
+      role: 'developer',
+      content: [],
+      source: { kind: headKind, turn: plan.turn, cut: plan.cut, at },
+    },
+  }
   const intent = plan.shadowed.length === 0
     ? { surfaceOp: 'append' as const }
     : {
@@ -312,7 +395,7 @@ export function appendReplay(
       sourceEventSeqs: [...plan.shadowed],
     }
   const headIndex = inputs.length
-  inputs.push([headType, head, intent] as unknown as SessionEventInput)
+  inputs.push(['developer/message', head, intent] as unknown as SessionEventInput)
   // Every copied tool result must pair with an advertised call in the same
   // step; a call whose result did not enter the rebuilt surface is dropped
   // from the assistant copy so the reload validator still accepts the log.
@@ -322,8 +405,8 @@ export function appendReplay(
     const callId = toolCallId(projected)
     if (callId !== undefined) resultIds.add(callId)
   }
-  const advertised = new Set<string>()
   for (const { event, projected } of copies) {
+    openSourceStep(event)
     if (event.type === 'user/message') {
       inputs.push(copyInput(event, projected))
       continue
@@ -341,12 +424,9 @@ export function appendReplay(
       data['message'] = copy
       data['stream'] = []
       delete data['usage']
-      if (needsEnvelope) {
-        data['turn'] = syntheticTurn
-        data['step'] = step
-      }
+      data['turn'] = syntheticTurn
+      data['step'] = step
       inputs.push([event.type, data, { surfaceOp: 'append' }] as unknown as SessionEventInput)
-      if (!needsEnvelope) continue
       for (const call of kept) {
         advertised.add(call.id)
         inputs.push(['tool/call', {
@@ -361,35 +441,26 @@ export function appendReplay(
     }
     if (event.type === 'tool/result') {
       const callId = toolCallId(projected)
-      if (needsEnvelope && (callId === undefined || !advertised.has(callId))) continue
+      if (callId === undefined || !advertised.has(callId)) continue
       const data = structuredClone(event.data) as Record<string, unknown>
       data['message'] = copyMessage(projected, event.seq as number)
-      if (needsEnvelope) {
-        data['turn'] = syntheticTurn
-        data['step'] = step
-      }
+      data['turn'] = syntheticTurn
+      data['step'] = step
       inputs.push([event.type, data, { surfaceOp: 'append' }] as unknown as SessionEventInput)
       continue
     }
     if (event.type === 'developer/message') {
       const data = structuredClone(event.data) as Record<string, unknown>
       data['message'] = copyMessage(projected, event.seq as number)
-      if (needsEnvelope) {
-        data['turn'] = syntheticTurn
-        data['step'] = step
-      }
+      data['turn'] = syntheticTurn
+      data['step'] = step
       inputs.push([event.type, data, { surfaceOp: 'append' }] as unknown as SessionEventInput)
       continue
     }
     inputs.push(copyInput(event, projected))
   }
-  if (needsEnvelope) {
-    inputs.push(envelopeInput('step/end', { turn: syntheticTurn, step }))
-    inputs.push(envelopeInput('turn/end', { turn: syntheticTurn, reason: { kind: 'completed' } }))
-  }
+  inputs.push(envelopeInput('step/end', { turn: syntheticTurn, step }))
+  inputs.push(envelopeInput('turn/end', { turn: syntheticTurn, reason: { kind: 'completed' } }))
   const appended = session.append(inputs)
-  return {
-    head: appended[headIndex]!.seq,
-    ...(needsEnvelope ? { turn: syntheticTurn } : {}),
-  }
+  return { head: appended[headIndex]!.seq, turn: syntheticTurn }
 }

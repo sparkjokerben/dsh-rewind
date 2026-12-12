@@ -1,3 +1,30 @@
+## 1.1.1 (2026-12-12)
+
+### 🚀 Features
+
+- **rewind:** 缺少 GoofToken UI 时提示安装而不是静默停用 ([45709239d](https://github.com/sparkjokerben/gooftoken/commit/45709239d))
+- **rewind:** offer undo from the completion toast ([aa3d33860](https://github.com/sparkjokerben/gooftoken/commit/aa3d33860))
+- **rewind:** hide rewound turns from the native chat rail ([f7c59fc87](https://github.com/sparkjokerben/gooftoken/commit/f7c59fc87))
+- **rewind:** declare the original behind each replay copy ([570e9e391](https://github.com/sparkjokerben/gooftoken/commit/570e9e391))
+
+### 🩹 Fixes
+
+- **history-plugins:** 运行中关闭 GoofToken UI 时提示并在恢复后自动复原 ([ffbf37e70](https://github.com/sparkjokerben/gooftoken/commit/ffbf37e70))
+- **rewind:** 缺失提示改用本地 format 插值并补充文档 ([d8039d80a](https://github.com/sparkjokerben/gooftoken/commit/d8039d80a))
+- **rewind:** 嵌套重放按最终来源的轮次/步拆分 step ([98953057d](https://github.com/sparkjokerben/gooftoken/commit/98953057d))
+- **rewind:** 每个内部 step 单独维护工具调用集合 ([3ba211364](https://github.com/sparkjokerben/gooftoken/commit/3ba211364))
+- **rewind:** 命令范围只收内部 turn 的收尾与步骤边界 ([317dcf7c7](https://github.com/sparkjokerben/gooftoken/commit/317dcf7c7))
+- **rewind:** 内部重放按来源轮次拆步，避免助手副本互相覆盖 ([c82c37bfc](https://github.com/sparkjokerben/gooftoken/commit/c82c37bfc))
+- **rewind:** 重放副本改为空切点后的追加消息 ([a008e28df](https://github.com/sparkjokerben/gooftoken/commit/a008e28df))
+- **rewind:** 让重放输出留在命令范围之外并镜像恢复的快照 ([5d64f6dcf](https://github.com/sparkjokerben/gooftoken/commit/5d64f6dcf))
+- **rewind:** show the restored checkpoint and localize undo refusals ([bc850688f](https://github.com/sparkjokerben/gooftoken/commit/bc850688f))
+- **rewind:** scope the undo toast and skip no-op undo offers ([7c475663d](https://github.com/sparkjokerben/gooftoken/commit/7c475663d))
+- **rewind:** refresh effects when a replay copy lands ([d978b5f23](https://github.com/sparkjokerben/gooftoken/commit/d978b5f23))
+
+### ❤️ Thank You
+
+- sparkjokerben
+
 ## 1.1.0 (2026-12-11)
 
 ### 🚀 Features

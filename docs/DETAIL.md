@@ -14,14 +14,14 @@
 
 **无文件变更时隐藏文件模式**：该轮没有可用检查点，或当前工作树已经与检查点树一致时，操作条只保留「对话 / 压缩此后 / 压缩此前」；「压缩此前」在选中轮次之前没有可见内容时也会隐藏。
 
-**压缩之前轮次的对话回退**：同一会话无法撤销 surface 替换，因此对已被压缩覆盖的轮次，插件会重建压缩前的消息：**第一条重建的 user 消息**（新副本）用 `replace` 替换压缩后的整段尾部，其余重建消息按顺序 append 在它后面。这样 surface 直接变成 `[公共前缀, 重建消息...]`，没有额外的回退标记；第一条消息的来源标成 `rewind-replay`（仅本地标识，模型只看到原文），客户端据此隐藏旧尾部，并按 `rewind-replay-*` 消息 id 隐藏重建副本。assistant 消息和切点必须落在打开的 turn/step 内，因此重建副本写在一段带 `rewindReplay` 标记的内部 turn 里，并补齐配对的 `tool/call`，否则日志会在下次加载时报 `assistant/message does not match an open turn and step`；写入后同时把宿主的 turn 游标推进到该内部 turn，下一轮真实 turn 从其后编号，否则会复用编号、重载时报 `turn/start does not open the expected turn`。面板不会列出这段内部 turn。若第一条重建节点不是 user（例如目标轮之前没有消息，或首条缺失的是 assistant 回复），则回退为空的 `developer/message` 切点（来源 `rewind-cut`，不产生模型消息），由它 replace 旧尾部，所有重建消息再 append。模型与转录都回到压缩前，不新建会话，后台任务不变。副本会占用日志空间，并重写该段 prompt 前缀（后续请求需要重建缓存）。
+**压缩之前轮次的对话回退**：同一会话无法撤销 surface 替换，因此对已被压缩覆盖的轮次，插件会重建压缩前的消息：一个空的 `developer/message` 切点（来源 `rewind-cut`，不产生模型消息）用 `replace` 替换压缩后的整段尾部，所有重建消息按顺序作为新的 `append` 副本写在它后面。这样 surface 变成 `[公共前缀, 切点, 重建消息...]`，没有额外的回退标记；副本保留原来的消息来源（user 提示仍是 user 行，注入上下文仍是 context 行），模型只看到原文，实际历史按模型顺序显示这些行，其中恢复的压缩 checkpoint 由共享 UI 显示为原生压缩卡片而不是展开的用户消息。assistant 消息和切点必须落在打开的 turn/step 内，因此重建副本写在一段带 `rewindReplay` 标记的内部 turn 里，并按恢复消息的最终来源 `turn:step` 开 step（嵌套重放会沿副本 id 链找到原始事件；否则同一 step 里的多个 assistant 副本会在原生 Chat 中互相覆盖），同时补齐配对的 `tool/call`，否则日志会在下次加载时报 `assistant/message does not match an open turn and step`；写入后同时把宿主的 turn 游标推进到该内部 turn，下一轮真实 turn 从其后编号，否则会复用编号、重载时报 `turn/start does not open the expected turn`。面板不会列出这段内部 turn。若目标轮之前没有任何可见消息，则只写空切点、不产生副本。模型与转录都回到压缩前，不新建会话，后台任务不变。副本会占用日志空间，并重写该段 prompt 前缀（后续请求需要重建缓存）。
 
-**撤销回退**：`/rewind undo`（或面板底部的「撤销上次回退」）把最近一次成功回退的文件和对话恢复到回退之前，仍在同一会话内。只支持一级，且要求回退之后没有任何进展：插件保存回退完成时的完整 surface 哈希和回退后工作树字段，undo 时两者都必须仍一致；发过新消息、跑过压缩、手改过文件都会拒绝，报「回退之后会话已变化」。撤销写入一个空的 `developer/message`（来源 `rewind-undo`，不产生模型消息）替换回退产生的表面节点，并把被回退遮掉的消息副本追加在同一段带 `rewindReplay` 标记的内部 turn 里（副本按需补齐 `tool/call`，并同步推进宿主 turn 游标），所以模型前缀回到回退前，日志仍可重载。undo 记录保存在插件存储（`~/.dsh/rewind`）里，成功后清空；没有 redo，输入框草稿不变。回退后先改过工作树再 undo 会被拒绝，避免把回退后的编辑一起抹掉；文件回退若有跳过的 gitlink 路径，工作树可能与记录字段不同，undo 同样会拒绝。
+**撤销回退**：`/rewind undo`（或面板底部的「撤销上次回退」）把最近一次成功回退的文件和对话恢复到回退之前，仍在同一会话内。只支持一级，且要求回退之后没有任何进展：插件保存回退完成时的完整 surface 哈希和回退后工作树字段，undo 时两者都必须仍一致；发过新消息、跑过压缩、手改过文件都会拒绝，报「回退之后会话已变化」。撤销写入一个空的 `developer/message`（来源 `rewind-undo`，不产生模型消息）替换回退产生的表面节点，并把被回退遮掉的消息副本追加在同一段带 `rewindReplay` 标记的内部 turn 里（副本按需补齐 `tool/call`，并同步推进宿主 turn 游标），所以模型前缀回到回退前，日志仍可重载。撤销恢复的 checkpoint 副本在默认转录里隐藏，在实际历史里按模型顺序显示为原生压缩卡片（不展开成用户消息）；拒绝原因会本地化，被拒绝的撤销入口不再出现，直到下一次回退。undo 记录保存在插件存储（`~/.dsh/rewind`）里，成功后清空；没有 redo，输入框草稿不变。回退后先改过工作树再 undo 会被拒绝，避免把回退后的编辑一起抹掉；文件回退若有跳过的 gitlink 路径，工作树可能与记录字段不同，undo 同样会拒绝。
 
 **转录行为**
 
 - 文件/对话回退成功后约 4.5 秒浮层确认，失败约 7 秒错误浮层；错误不再回显成会话行（`--dry-run` 的预览行仍保留）。
-- 被回退隐藏的消息仍完整保留在会话日志与 API/审计数据里，只是不再出现在 Chat 转录和模型上下文中；压缩前重放产生的副本同样要隐藏：旧尾部由第一条重建消息的范围隐藏，副本由 `rewind-replay-*` 消息 id 隐藏。旧版本写入的 `rewind-checkpoint` 提示会在下一次回退重建前缀时从重建列表里剔除，新回退不再产生。压缩的摘要标记落在压缩边界，展开可看摘要；「压缩此后」还会把被收起的尾部从转录中隐藏。
+- 被回退隐藏的消息仍完整保留在会话日志与 API/审计数据里，只是不再出现在 Chat 转录和模型上下文中；压缩前重放产生的副本同样要隐藏：旧尾部由空切点的范围隐藏，副本由 `rewind-replay-*` 消息 id 隐藏。实际历史模式反过来显示副本、隐藏旧行，恢复的 checkpoint 显示为压缩卡片。旧版本写入的 `rewind-checkpoint` 提示会在下一次回退重建前缀时从重建列表里剔除，新回退不再产生。压缩的摘要标记落在压缩边界，展开可看摘要；「压缩此后」还会把被收起的尾部从转录中隐藏。
 - 面板会用一次内部的 `/rewind list --json --brief` 刷新每轮的文件变更状态，该命令行在转录里自动隐藏。
 - 对话/文件与对话回退成功后，目标轮第一条用户提示的文本会放回输入框（替换现有草稿），方便编辑后重新发送；图片和文件附件不会重建。
 
@@ -75,14 +75,32 @@
 | `maxPathsPerRestore` | `1000` | 一次文件回退允许的最大路径数，超出则拒绝 |
 | `retentionDays` | `30` | 会话索引保留天数；过期索引与无引用的对象目录会被清理 |
 
+
+## 与 gooftokenUi.history 的边界
+
+rewind 只计算自己的领域状态：哪些日志区间被回退隐藏（`surface` 或普通区间）、哪些消息是 `rewind-replay` 副本及其原始 seq、哪些压缩是插件自己发起的（checkpoint、锚点、摘要）。这些以一个整体对象提交：
+
+```js
+ctx.gooftokenUi.history.setEffects('rewind', sessionId, {
+  hideRanges: [{ start, end, surface }],
+  mirrors: [{ copySeq, originalSeq }],
+  markers: [{ id, checkpointSeq, anchorSeq }],
+})
+```
+
+区间内的哪些事件真正需要隐藏、哪些事件必须保留（压缩生命周期记录、宿主问题回复、被重写的提示词）、镜像副本与原件的显示关系、标记卡片节点、Chat 轮次导轨，全部由 `@gooftoken/dsh-gooftoken-ui` 负责。rewind 在结构变化时提交一次；没有效果时提交 `undefined` 清除。
+
+回退/压缩完成后的浮层提示同样来自这个库：rewind 只调用 `ctx.gooftokenUi.toast.show({ tone, title, body, actions, holdMs })` 提交已本地化的文案，位置、样式、计时和声明位置由库负责。成功的文件/对话回退会在 toast 上带一个「撤销」按钮，点击后执行 `/rewind undo --json`，撤销结果由同一条 `command/done` 通道再以 toast 报告；撤销 toast 按实际恢复的半边措辞（仅文件/仅对话/两者）；没有产生任何变化的回退（例如工作树本已一致）不提供撤销按钮；压缩与撤销本身不再提供该按钮。
+
 ## 限制
 
 - 打开面板会对每个检查点做一次当前树比对（每个仓库一次工作树快照），仓库很大时会有短暂延迟；比对失败时文件模式仍显示，由执行阶段报告具体错误。
 - 压缩会消耗一次模型调用，并可能耗时数十秒；关闭面板不会中止已经开始的操作，结束后仍会显示浮层。
 - 与 `dsh-workspace-changes` 同时启用时，每轮会各做一次 Git 快照；若不需要变更卡片可关闭它以减少开销。
-- 转录隐藏是客户端展示层的收缩（复用对话定义的能力），不是删除日志：回退隐藏旧尾部；「压缩此后」把被摘要的尾部一起收起，「压缩此前」保留原文。左侧轮次导轨由 Host 的 `turnOutline` 投影驱动，仍会列出回退或压缩前的轮次，以及内部重放 turn。
+- 转录隐藏是客户端展示层的收缩，不是删除日志：回退隐藏旧尾部；「压缩此后」把被摘要的尾部一起收起，「压缩此前」保留原文。插件只把语义效果（隐藏区间、重放副本、自己的压缩标记）交给共享的 `gooftokenUi.history` 服务，由它决定原生事件如何认领、压缩卡片如何生成、轮次导轨如何过滤；本插件不再识别原生事件类型，也不注册 Conversation Definition。
 - undo 只支持一级且必须在会话继续前进之前使用；undo 本身不可撤销。撤销会追加消息副本、重写该段 prompt 前缀（下一次请求需重建缓存），并占用日志空间。未保存草稿、后台任务和子代理不会被改动。
 - 与 `dsh-claude-style` 或市场上的 `dsh-rewind` 同时启用时各自记录，互不感知。
+- Web 半边依赖 `@gooftoken/dsh-gooftoken-ui` 提供的历史服务：它未安装或未启用时，插件不注册 `/rewind` 面板和浮层，而是在页面底部提示缺失并给出安装命令；Host 端的 `/rewind` 命令不受影响。运行中关闭提供者会立即显示提示，重新启用后提示消失并恢复面板，无需刷新页面。
 
 ---
 
@@ -102,14 +120,16 @@ When the last rewind can still be undone, an **Undo last rewind** button appears
 
 **File modes hide themselves when there is nothing to restore**: no usable checkpoint, or the work tree already matches the checkpoint tree. "Compact before" is also hidden when the selected turn has no earlier visible content.
 
-**Conversation rewind before a compaction**: the surface fold cannot un-shadow a replaced range, so for a turn a compaction already covered the plugin rebuilds the pre-compaction messages. The first rebuilt user message replaces the compacted tail, and the remaining rebuilt messages are appended after it; no surface marker is written. (An ordinary rewind likewise uses an empty `developer/message` cut node with no model message.) If the first rebuilt node is not a user message (nothing before the target, or the first missing node is an assistant), an empty `developer/message` cut node (`rewind-cut`, no model message) replaces the tail and every rebuilt message is appended after it. The head carries a local `rewind-replay`/`rewind-cut` source tag (the model sees the original text only), the transcript hides the old tail from that tag's range, and the fresh copies are hidden by their `rewind-replay-*` message ids. The model and transcript return to the pre-compaction state without creating a session; background work is untouched. The copies occupy log space (assistant stream evidence is not duplicated) and rewrite that part of the prompt prefix, so the next request rebuilds it.
+**Conversation rewind before a compaction**: the surface fold cannot un-shadow a replaced range, so for a turn a compaction already covered the plugin rebuilds the pre-compaction messages. An empty `developer/message` cut node (`rewind-cut`, no model message) replaces the compacted tail, and every rebuilt message is appended after it as a fresh append-surface copy; no surface marker is written. Copies keep their original message source, so user prompts stay user rows and context injections stay context rows; actual history shows them in model order and renders a restored compaction checkpoint as the native compaction card instead of an expanded user bubble. The cut head carries a local source tag (the model sees the original text only), the transcript hides the old tail from that tag's range, and the fresh copies are hidden by their `rewind-replay-*` message ids. The model and transcript return to the pre-compaction state without creating a session; background work is untouched. The copies occupy log space (assistant stream evidence is not duplicated) and rewrite that part of the prompt prefix, so the next request rebuilds it.
 
-**Undo**: `/rewind undo`, or the picker's **Undo last rewind** button, restores the files and conversation of the last successful rewind in the same session. It is one level and requires that nothing moved since: the plugin stores the complete surface hash and the work tree the rewind left behind, and both must still match. A new turn, a compaction, or a manual file edit refuses the undo. Undo writes one empty `developer/message` (`rewind-undo`, no model message) that replaces the rewind's surface nodes, and appends copies of the messages the rewind shadowed inside one tagged internal turn (copied assistants carry matching `tool/call` records), so the model prefix returns to its pre-rewind state and the log still reloads. The record lives in the plugin store and is cleared after success; there is no redo, and the composer draft is untouched. A work-tree edit after the rewind is refused rather than overwritten; a file rewind that skipped gitlink paths may leave the tree unequal to the recorded post-rewind tree, which also blocks undo.
+**Undo**: `/rewind undo`, or the picker's **Undo last rewind** button, restores the files and conversation of the last successful rewind in the same session. It is one level and requires that nothing moved since: the plugin stores the complete surface hash and the work tree the rewind left behind, and both must still match. A new turn, a compaction, or a manual file edit refuses the undo. Undo writes one empty `developer/message` (`rewind-undo`, no model message) that replaces the rewind's surface nodes, and appends copies of the messages the rewind shadowed inside one tagged internal turn (copied assistants carry matching `tool/call` records), so the model prefix returns to its pre-rewind state and the log still reloads. The internal turn uses one step per restored source turn:step (nested replay chains are resolved to their original events), because the native Chat keys one Assistant node per turn:step and would otherwise fold later replies into earlier ones. A restored checkpoint copy renders as the native compaction card before its reply in actual history (and stays hidden in the default transcript); refusals are localized and a refused undo entry disappears until the next rewind. The record lives in the plugin store and is cleared after success; there is no redo, and the composer draft is untouched. A work-tree edit after the rewind is refused rather than overwritten; a file rewind that skipped gitlink paths may leave the tree unequal to the recorded post-rewind tree, which also blocks undo.
+
+The Web half depends on the history service from `@gooftoken/dsh-gooftoken-ui`; when that plugin is missing or disabled, the plugin still loads but shows a bottom reminder naming the missing plugin and the install command instead of registering the picker and toasts. The reminder follows the provider at runtime: disabling it later shows the reminder, and re-enabling it hides the reminder and restores the picker without a page reload. The Host `/rewind` command is unaffected.
 
 **Transcript behavior**
 
 - A file/conversation rewind confirms with a ~4.5s toast; failures use a ~7s error toast instead of an echoed command row (`--dry-run` preview rows stay).
-- Messages hidden by a rewind stay in the session log and API/audit data; they leave the Chat transcript and the model context. Replay copies are hidden by their message ids and the old tail by the first rebuilt node's range. Old `rewind-checkpoint` markers from earlier versions are dropped when a rewind next rebuilds the prefix; new rewinds no longer write them. Compaction itself is model-context-only: it does not hide transcript history, and its marker stays and expands to the summary.
+- Messages hidden by a rewind stay in the session log and API/audit data; they leave the Chat transcript and the model context. Replay copies are hidden by their message ids and the old tail by the cut head's range; actual history shows the copies instead and renders restored checkpoints as compaction cards. Old `rewind-checkpoint` markers from earlier versions are dropped when a rewind next rebuilds the prefix; new rewinds no longer write them. Compaction itself is model-context-only: it does not hide transcript history, and its marker stays and expands to the summary.
 - The picker refreshes per-turn file state with one internal `/rewind list --json --brief`; that command row is suppressed in the transcript.
 
 **Guarantees**
@@ -150,4 +170,4 @@ When the last rewind can still be undone, an **Undo last rewind** button appears
 
 **Configuration**: `storageDir=~/.dsh/rewind`, `timeoutMs=30000`, `outputMaxBytes=8388608`, `maxPathsPerRestore=1000`, `retentionDays=30`.
 
-**Limits**: opening the picker compares the current tree for every checkpoint (one work-tree snapshot per repository), which can take a moment in very large repositories; if the comparison fails the file modes stay visible and the apply reports the concrete error. Compaction costs one model call and may take tens of seconds; closing the picker does not abort a started action, and its toast still appears. Transcript hiding is a rewind-only client-side view contraction, not log deletion; the left turn rail is driven by the Host `turnOutline` projection and still lists pre-rewind/pre-compaction turns, including the internal replay turn. Undo is one level, must be used before the session moves on, and is not itself undoable; it appends message copies and rewrites that part of the prompt prefix. Running alongside `dsh-workspace-changes` doubles the per-turn Git snapshot work; running alongside `dsh-claude-style` or the market `dsh-rewind` records checkpoints independently.
+**Limits**: opening the picker compares the current tree for every checkpoint (one work-tree snapshot per repository), which can take a moment in very large repositories; if the comparison fails the file modes stay visible and the apply reports the concrete error. Compaction costs one model call and may take tens of seconds; closing the picker does not abort a started action, and its toast still appears. Transcript hiding is a client-side view contraction submitted to the shared `gooftokenUi.history` service, not log deletion; the left turn rail is still the native rail over the Host `turnOutline` projection, but the shared `gooftokenUi.history` service filters out pre-rewind/pre-compaction turns and the internal replay turn with the same ranges, without replacing the rail. Undo is one level, must be used before the session moves on, and is not itself undoable; it appends message copies and rewrites that part of the prompt prefix. Running alongside `dsh-workspace-changes` doubles the per-turn Git snapshot work; running alongside `dsh-claude-style` or the market `dsh-rewind` records checkpoints independently.

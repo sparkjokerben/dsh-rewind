@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "回退",
-    "description": "Git 工作树检查点 + 当前会话内原地对话回退。",
+    "description": "Git 工作树检查点 + 当前会话内原地对话回退。需要 GoofToken UI 插件。",
     "detail": "docs/DETAIL.md"
   }
 }

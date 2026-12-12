@@ -687,7 +687,7 @@ async function applyLocked(
     let outcome: ConversationOutcome = { changed: false, replaced: 0 }
     let conversationUndo: UndoConversation | undefined
     if (replay !== null) {
-      const noop = replay.pivot === null && replay.copies.length === 0 && replay.shadowed.length === 0
+      const noop = replay.copies.length === 0 && replay.shadowed.length === 0
       if (!parsed.dryRun && !noop) {
         try {
           const appended = appendReplay(session, replay, facts.at)
@@ -703,7 +703,7 @@ async function applyLocked(
             `The conversation could not be replayed after the file restore: ${reason}`)
         }
       }
-      const rebuilt = (replay.pivot === null ? 0 : 1) + replay.copies.length
+      const rebuilt = replay.copies.length
       outcome = noop
         ? { changed: false, replaced: 0 }
         : { changed: true, replaced: replay.shadowed.length, ...(rebuilt > 0 ? { replayed: rebuilt } : {}) }

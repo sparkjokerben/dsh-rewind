@@ -1,6 +1,6 @@
 // @ts-nocheck -- the browser bundle is plain JavaScript; only its pure helpers are tested here.
 import { readFileSync } from 'node:fs'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
 let factory
 
@@ -17,13 +17,20 @@ afterAll(() => {
   delete globalThis.window
 })
 
+afterEach(() => {
+  if (globalThis.window !== undefined) delete globalThis.window.__gooftokenMissingUiNotice
+})
+
 /** Minimal React surface the factory touches at definition time. */
 const react = {
-  createElement: () => null,
+  Fragment: Symbol.for('react.fragment'),
+  createElement(type, props, ...children) {
+    return { type, props: props ?? {}, children }
+  },
   useRef: () => ({ current: null }),
   useState: () => [null, () => {}],
   useEffect: () => undefined,
-  useSyncExternalStore: () => ({ open: false, sessionId: null }),
+  useSyncExternalStore: (subscribe, getSnapshot) => getSnapshot(),
 }
 
 /** Load the returned module definition with the fake React runtime. */
@@ -32,6 +39,7 @@ function loadModule() {
   expect(definition.inject).toContain('slots')
   expect(definition.inject).toContain('remote')
   expect(definition.inject).toContain('remote.commands')
+  expect(definition.inject).not.toContain('gooftokenUi')
   return definition
 }
 
@@ -225,35 +233,15 @@ describe('rewind client helpers', () => {
     ])
   })
 
-  it('renders the native compaction marker at the compacted boundary', () => {
-    const { compactionRecords, compactionNodeDefinitionOf } = loadModule().__test
-    const entries = compactionEntries()
-    const checkpoint = entries.find(entry => entry.event.seq === 54).event
-    const records = compactionRecords(entries)
-    const hidden = {
-      eventSessions: new WeakMap([[checkpoint, 'session']]),
-      rangesBySession: new Map([['session', []]]),
-      compactions: new Map([['session', new Map([[54, records[0]]])]]),
-    }
-    const definition = compactionNodeDefinitionOf(hidden)
-    expect(definition.match(checkpoint)).toEqual({ id: 'k', role: 'start', exclusive: true })
-    expect(definition.match({ type: 'user/message', seq: 99, data: { source: { kind: 'compact-checkpoint' } } })).toBeNull()
-    const node = definition.buildViewNode({
-      key: 'conversation:chat:k', id: 'k', matches: [{ event: checkpoint }], start: { event: checkpoint }, state: records[0],
-    })
-    expect(node).toMatchObject({
-      kind: 'compaction',
+  it('reports the checkpoint and semantic anchor of plugin compactions', () => {
+    const { rewindEffects } = loadModule().__test
+    expect(rewindEffects(compactionEntries()).markers).toEqual([{
+      id: 'k',
+      checkpointSeq: 54,
       anchorSeq: 40,
-      location: { kind: 'session' },
-      visibility: 'visible',
-      data: {
-        kind: 'compaction', seq: 54, time: 1234, summary: 'condensed',
-        summaryEventSeq: 53, shadowedItemCount: 3, shadowedTokenCount: 99,
-      },
-    })
-    // A later rewind already hid the checkpoint; suppression keeps it hidden.
-    hidden.rangesBySession.set('session', [{ start: 40, end: 80, kind: 'surface' }])
-    expect(definition.match(checkpoint)).toBeNull()
+    }])
+    // A native compaction is not plugin-owned, so it keeps its own placement.
+    expect(rewindEffects(compactionEntries({ withCommand: false })).markers).toEqual([])
   })
 
   it('reports completed rewinds for the transient toast', () => {
@@ -272,6 +260,30 @@ describe('rewind client helpers', () => {
       { commandId: 'a', turn: 2, mode: 'files+conversation', conversation: true, ok: true, text: '' },
       { commandId: 'b', turn: 3, mode: 'files', conversation: false, ok: true, text: '' },
     ])
+  })
+
+  it('reads whether a settled rewind changed anything', () => {
+    const { completedRewinds, applyChanged, shouldOfferUndo } = loadModule().__test
+    expect(applyChanged(JSON.stringify({ files: { restored: 0, deleted: 0 }, conversation: { changed: false, replaced: 0 } }))).toBe(false)
+    expect(applyChanged(JSON.stringify({ files: { restored: 1, deleted: 0 }, conversation: { changed: false } }))).toBe(true)
+    expect(applyChanged(JSON.stringify({ conversation: { changed: true, replaced: 4 } }))).toBe(true)
+    expect(applyChanged(JSON.stringify({ files: { restored: 0, deleted: 0, skipped: ['a'] } }))).toBe(false)
+    expect(applyChanged('not json')).toBeUndefined()
+    expect(applyChanged('')).toBeUndefined()
+    expect(shouldOfferUndo({ ok: true, kind: 'apply', mode: 'files', changed: false })).toBe(false)
+    expect(shouldOfferUndo({ ok: true, kind: 'apply', mode: 'files', changed: true })).toBe(true)
+
+    const entries = [
+      { type: 'event', event: { type: 'command/run', seq: 5, data: { commandId: 'a', name: 'rewind', args: 'apply 2 --files' } } },
+      { type: 'event', event: {
+        type: 'command/done', seq: 6,
+        data: { commandId: 'a', kind: 'success', text: JSON.stringify({ files: { restored: 0, deleted: 0, skipped: [], paths: [] }, conversation: { changed: false, replaced: 0 } }) },
+      } },
+    ]
+    expect(completedRewinds(entries)).toEqual([{
+      commandId: 'a', turn: 2, mode: 'files', conversation: false, changed: false, ok: true,
+      text: JSON.stringify({ files: { restored: 0, deleted: 0, skipped: [], paths: [] }, conversation: { changed: false, replaced: 0 } }),
+    }])
   })
 
   it('reports a fallback cut as a conversation rewind', () => {
@@ -332,7 +344,7 @@ describe('rewind client helpers', () => {
   })
 
   it('hides the fallback cut node through its source', () => {
-    const { rewindMarkers, rewindRanges, suppressionDefinitionOf } = loadModule().__test
+    const { rewindMarkers, rewindRanges } = loadModule().__test
     const cut = { type: 'event', event: {
       type: 'developer/message', seq: 20,
       data: {
@@ -347,17 +359,10 @@ describe('rewind client helpers', () => {
     const entries = [cut]
     expect(rewindMarkers(entries)).toEqual([{ turn: 3, seq: 20, cut: 10 }])
     expect(rewindRanges(entries)).toEqual([{ start: 10, end: 20, kind: 'surface' }])
-    const hidden = {
-      eventSessions: new WeakMap(),
-      rangesBySession: new Map([['s1', []]]),
-    }
-    hidden.eventSessions.set(cut.event, 's1')
-    expect(suppressionDefinitionOf(hidden).match(cut.event))
-      .toEqual({ id: 'rewind-replay:20', role: 'start', exclusive: true })
   })
 
   it('hides the replay tail through the first rebuilt message', () => {
-    const { rewindMarkers, rewindRanges, suppressionDefinitionOf } = loadModule().__test
+    const { rewindMarkers, rewindRanges } = loadModule().__test
     const entries = [
       { type: 'event', event: { type: 'turn/start', seq: 10, data: { turn: 3 } } },
       { type: 'event', event: { type: 'user/message', seq: 11, data: { id: 'a', content: [] } } },
@@ -378,42 +383,80 @@ describe('rewind client helpers', () => {
     ]
     expect(rewindMarkers(entries)).toEqual([{ turn: 3, seq: 20, cut: 10 }])
     expect(rewindRanges(entries)).toEqual([{ start: 10, end: 20, kind: 'surface' }])
-    const hidden = {
-      eventSessions: new WeakMap(),
-      rangesBySession: new Map([['s1', []]]),
-    }
-    const copy = entries[4].event
-    hidden.eventSessions.set(copy, 's1')
-    expect(suppressionDefinitionOf(hidden).match(copy))
-      .toEqual({ id: 'rewind-replay:21', role: 'start', exclusive: true })
   })
 
-  it('keeps compaction markers visible inside a hidden command row', () => {
-    const { suppressionDefinitionOf } = loadModule().__test
-    const hidden = {
-      eventSessions: new WeakMap(),
-      rangesBySession: new Map([['s1', [
-        { start: 2, end: 9, kind: 'command' },
-        { start: 20, end: 30, kind: 'surface' },
-      ]]]),
-    }
-    const definition = suppressionDefinitionOf(hidden)
-    const checkpoint = { type: 'user/message', seq: 5, data: { source: { kind: 'compact-checkpoint' } } }
-    const lifecycle = { type: 'compaction/summary', seq: 6, data: {} }
-    const hiddenCheckpoint = { type: 'user/message', seq: 25, data: { source: { kind: 'compact-checkpoint' } } }
-    const ordinary = { type: 'assistant/message', seq: 7, data: {} }
-    hidden.eventSessions.set(checkpoint, 's1')
-    hidden.eventSessions.set(lifecycle, 's1')
-    hidden.eventSessions.set(hiddenCheckpoint, 's1')
-    hidden.eventSessions.set(ordinary, 's1')
-    expect(definition.match(checkpoint)).toBeNull()
-    expect(definition.match(lifecycle)).toBeNull()
-    expect(definition.target).toBe('chat')
-    expect(definition.match(ordinary)).toEqual({ id: 'rewind-hidden:7', role: 'start', exclusive: true })
-    expect(definition.match(hiddenCheckpoint)).toEqual({ id: 'rewind-hidden:25', role: 'start', exclusive: true })
-    const trajectory = suppressionDefinitionOf(hidden, 'trajectory')
-    expect(trajectory.target).toBe('trajectory')
-    expect(trajectory.match(ordinary)).toEqual({ id: 'rewind-hidden:7', role: 'start', exclusive: true })
+  it('maps hidden ranges to semantic hide entries', () => {
+    const { rewindEffects } = loadModule().__test
+    const entries = [
+      { type: 'event', event: { type: 'command/run', seq: 5, data: { commandId: 'a', name: 'rewind', args: ' apply 2 --files' } } },
+      { type: 'event', event: { type: 'command/done', seq: 7, data: { commandId: 'a', kind: 'success', text: '' } } },
+      { type: 'event', event: { type: 'turn/start', seq: 10, data: { turn: 3 } } },
+      { type: 'event', event: {
+        type: 'user/message', seq: 20, data: { id: 'b', content: [], source: { kind: 'rewind-checkpoint', turn: 3 } },
+        surfaceOp: { op: 'replace', startSeq: 11, endSeq: 19 },
+      } },
+    ]
+    expect(rewindEffects(entries).hideRanges).toEqual([
+      { start: 5, end: 7, surface: false },
+      { start: 10, end: 19, surface: true },
+    ])
+  })
+
+  it('reports replay copies with the original seq they cloned', () => {
+    const { rewindEffects } = loadModule().__test
+    const entries = [
+      { type: 'event', event: {
+        type: 'user/message', seq: 20, data: { id: 'rewind-replay-11-a', content: [] },
+        surfaceOp: { op: 'replace', startSeq: 11, endSeq: 19 },
+      } },
+      { type: 'event', event: {
+        type: 'assistant/message', seq: 21,
+        data: { message: { id: 'rewind-replay-15-c', role: 'assistant', content: [] } },
+        surfaceOp: 'append',
+      } },
+      { type: 'event', event: { type: 'user/message', seq: 22, data: { id: 'normal', content: [] } } },
+    ]
+    expect(rewindEffects(entries).mirrors).toEqual([
+      { copySeq: 20, originalSeq: 11 },
+      { copySeq: 21, originalSeq: 15 },
+    ])
+  })
+
+  it('mirrors a restored checkpoint copy like any other replay copy', () => {
+    const { rewindEffects } = loadModule().__test
+    const entries = [
+      { type: 'event', event: {
+        type: 'user/message', seq: 20,
+        data: {
+          id: 'rewind-replay-11-copy',
+          content: [{ type: 'text', text: 'This is an automatically generated checkpoint condensing an earlier span.' }],
+          source: { kind: 'user' },
+        },
+        surfaceOp: 'append',
+      } },
+      { type: 'event', event: {
+        type: 'assistant/message', seq: 21,
+        data: { message: { id: 'rewind-replay-15-c', role: 'assistant', content: [] } },
+        surfaceOp: 'append',
+      } },
+    ]
+    expect(rewindEffects(entries).mirrors).toEqual([
+      { copySeq: 20, originalSeq: 11 },
+      { copySeq: 21, originalSeq: 15 },
+    ])
+  })
+
+  it('reports empty effects for a window without rewinds or compactions', () => {
+    const { rewindEffects } = loadModule().__test
+    const empty = { hideRanges: [], mirrors: [], markers: [] }
+    expect(rewindEffects([])).toEqual(empty)
+    expect(rewindEffects(undefined)).toEqual(empty)
+    expect(rewindEffects([
+      { type: 'event', event: { type: 'turn/start', seq: 1, data: { turn: 1 } } },
+      { type: 'event', event: {
+        type: 'user/message', seq: 2, data: { id: 'p', content: [], source: { kind: 'user' } }, surfaceOp: 'append',
+      } },
+    ])).toEqual(empty)
   })
 
   it('parses the internal JSON turn list', () => {
@@ -502,28 +545,13 @@ describe('rewind client helpers', () => {
     expect(markerRanges(entries)).toEqual([{ start: 1179, end: 1190, kind: 'surface' }])
   })
 
-  it('tests hidden membership inclusively and ignores question replies', () => {
-    const { insideRanges, isQuestionReply } = loadModule().__test
-    const ranges = [{ start: 2, end: 9 }]
-    expect(insideRanges(ranges, 2)).toBe(true)
-    expect(insideRanges(ranges, 9)).toBe(true)
-    expect(insideRanges(ranges, 10)).toBe(false)
-    expect(insideRanges(ranges, 1)).toBe(false)
-    expect(isQuestionReply({ type: 'user/message', data: { source: { kind: 'user-question-reply' } } })).toBe(true)
-    expect(isQuestionReply({ type: 'user/message', data: { source: { kind: 'user' } } })).toBe(false)
-  })
-
-  it('claims only mapped events inside a hidden range', () => {
-    const { suppressionDefinitionOf } = loadModule().__test
-    const hidden = { eventSessions: new WeakMap(), rangesBySession: new Map([['s1', [{ start: 2, end: 9 }]]]) }
-    const definition = suppressionDefinitionOf(hidden)
-    const inside = { type: 'assistant/message', seq: 5, data: {} }
-    const outside = { type: 'assistant/message', seq: 10, data: {} }
-    hidden.eventSessions.set(inside, 's1')
-    hidden.eventSessions.set(outside, 's1')
-    expect(definition.match(inside)).toEqual({ id: 'rewind-hidden:5', role: 'start', exclusive: true })
-    expect(definition.match(outside)).toBeNull()
-    expect(definition.match({ type: 'assistant/message', seq: 5, data: {} })).toBeNull()
+  it('reports the original seq behind a replay copy id', () => {
+    const { replayOriginOf } = loadModule().__test
+    expect(replayOriginOf({ type: 'user/message', data: { id: 'rewind-replay-14-uuid' } })).toBe(14)
+    expect(replayOriginOf({ type: 'assistant/message', data: { message: { id: 'rewind-replay-15-assistant-1' } } })).toBe(15)
+    expect(replayOriginOf({ type: 'user/message', data: { id: 'rewind-replay-cut-uuid' } })).toBeUndefined()
+    expect(replayOriginOf({ type: 'user/message', data: { id: 'normal' } })).toBeUndefined()
+    expect(replayOriginOf({ type: 'user/message', data: { id: 'rewind-replay-14' } })).toBeUndefined()
   })
 
   it('interprets command executions', () => {
@@ -537,7 +565,7 @@ describe('rewind client helpers', () => {
   it('keeps every modal hook above the closed-state return', () => {
     const source = readFileSync(new URL('../client.js', import.meta.url), 'utf8')
     const start = source.indexOf('function RewindModal')
-    const end = source.indexOf('function suppressionDefinitionOf')
+    const end = source.indexOf('function rewindEffects')
     expect(start).toBeGreaterThan(-1)
     expect(end).toBeGreaterThan(start)
     const body = source.slice(start, end)
@@ -568,4 +596,239 @@ describe('rewind client helpers', () => {
     expect(format('failed: {message}', { message: 'boom' })).toBe('failed: boom')
     expect(format('no {missing}', {})).toBe('no {missing}')
   })
+
+  it('localizes known undo refusals and keeps unknown details', () => {
+    const { undoErrorText } = loadModule().__test
+    const t = key => `L:${key}`
+    expect(undoErrorText(t, 'The work tree changed after the last rewind; undo would discard those changes.'))
+      .toBe('L:undoStaleFiles')
+    expect(undoErrorText(t, 'The conversation changed after the last rewind; undo is no longer available.'))
+      .toBe('L:undoStaleConversation')
+    expect(undoErrorText(t, 'The rewind head is no longer on the conversation surface; undo is no longer available.'))
+      .toBe('L:undoStale')
+    expect(undoErrorText(t, 'Nothing to undo: no rewind was applied in this session.'))
+      .toBe('L:undoNone')
+    expect(undoErrorText(t, 'some new host message')).toBe('some new host message')
+  })
+
+  it('attaches the undo action only to an undoable notice', () => {
+    const { withUndoAction } = loadModule().__test
+    const action = { label: 'Undo', onClick: () => {} }
+    const notice = { tone: 'success', title: 'rewound', body: 'hidden' }
+    expect(withUndoAction(notice, { ok: true, kind: 'apply', mode: 'conversation' }, action).actions).toEqual([action])
+    expect(withUndoAction(notice, { ok: true, kind: 'apply', mode: 'files' }, action).actions).toEqual([action])
+    expect(withUndoAction(notice, { ok: true, kind: 'apply', mode: 'compact-after' }, action).actions).toBeUndefined()
+    expect(withUndoAction(notice, { ok: true, kind: 'undo' }, action).actions).toBeUndefined()
+    expect(withUndoAction(notice, { ok: false, kind: 'apply', mode: 'files' }, action).actions).toBeUndefined()
+    expect(withUndoAction(notice, { ok: true, kind: 'apply', mode: 'files' }, undefined)).toBe(notice)
+  })
+
+  it('offers the toast undo action only for a successful apply', () => {
+    const { shouldOfferUndo } = loadModule().__test
+    expect(shouldOfferUndo({ ok: true, kind: 'apply', mode: 'files' })).toBe(true)
+    expect(shouldOfferUndo({ ok: true, kind: 'apply', mode: 'conversation' })).toBe(true)
+    expect(shouldOfferUndo({ ok: true, kind: 'apply', mode: 'files+conversation' })).toBe(true)
+    expect(shouldOfferUndo({ ok: true, kind: 'apply', mode: 'compact-before' })).toBe(false)
+    expect(shouldOfferUndo({ ok: true, kind: 'apply', mode: 'compact-after' })).toBe(false)
+    expect(shouldOfferUndo({ ok: true, kind: 'undo' })).toBe(false)
+    expect(shouldOfferUndo({ ok: false, kind: 'apply', mode: 'files' })).toBe(false)
+    expect(shouldOfferUndo(null)).toBe(false)
+  })
+
+  it('builds the toast spec for each completed command', () => {
+    const { noticeOf, format } = loadModule().__test
+    const dict = {
+      markerTitle: 'rewound before turn {turn}',
+      markerBody: 'hidden from the transcript',
+      filesToastTitle: 'files restored at turn {turn}',
+      filesToastBody: 'work tree is back',
+      compactBeforeToast: 'compacted before turn {turn}',
+      compactAfterToast: 'compacted from turn {turn}',
+      compactToastBody: 'replaced {items} items (~{tokens} tokens)',
+      compactToastBodyUnknown: 'replaced {items} items',
+      undoTitle: 'undo done',
+      undoBody: 'state is back',
+      undoBodyFiles: 'files back',
+      undoBodyConversation: 'conversation back',
+      undoFailedTitle: 'undo failed',
+      compactFailed: 'compaction failed',
+      failedGeneric: 'rewind failed',
+    }
+    const t = key => dict[key] ?? key
+
+    expect(noticeOf({ ok: true, kind: 'apply', mode: 'files', conversation: false, turn: 2 }, t, format)).toEqual({
+      tone: 'success', title: 'files restored at turn 2', body: 'work tree is back',
+    })
+    expect(noticeOf({ ok: true, kind: 'apply', mode: 'both', conversation: true, turn: 3 }, t, format)).toEqual({
+      tone: 'success', title: 'rewound before turn 3', body: 'hidden from the transcript',
+    })
+    expect(noticeOf({ ok: true, kind: 'apply', mode: 'compact-after', turn: 4, items: 7, tokens: 1200 }, t, format)).toEqual({
+      tone: 'success', title: 'compacted from turn 4', body: 'replaced 7 items (~1200 tokens)',
+    })
+    expect(noticeOf({ ok: true, kind: 'apply', mode: 'compact-before', turn: 5, items: 2 }, t, format)).toEqual({
+      tone: 'success', title: 'compacted before turn 5', body: 'replaced 2 items',
+    })
+    expect(noticeOf({ ok: true, kind: 'undo' }, t, format)).toEqual({
+      tone: 'success', title: 'undo done', body: 'state is back',
+    })
+    expect(noticeOf({ ok: true, kind: 'undo', files: true, conversation: false }, t, format)).toEqual({
+      tone: 'success', title: 'undo done', body: 'files back',
+    })
+    expect(noticeOf({ ok: true, kind: 'undo', files: false, conversation: true }, t, format)).toEqual({
+      tone: 'success', title: 'undo done', body: 'conversation back',
+    })
+    expect(noticeOf({ ok: true, kind: 'undo', files: true, conversation: true }, t, format)).toEqual({
+      tone: 'success', title: 'undo done', body: 'state is back',
+    })
+    expect(noticeOf({ ok: false, kind: 'undo', text: 'boom' }, t, format)).toEqual({
+      tone: 'error', title: 'undo failed', body: 'boom', holdMs: 7000,
+    })
+    expect(noticeOf({ ok: false, kind: 'apply', mode: 'files' }, t, format)).toEqual({
+      tone: 'error', title: 'rewind failed', body: 'rewind failed', holdMs: 7000,
+    })
+  })
+  function run(seq, args) {
+    return { type: 'event', event: { type: 'command/run', seq, data: { commandId: 'c1', name: 'rewind', args } } }
+  }
+  function done(seq) {
+    return { type: 'event', event: { type: 'command/done', seq, data: { commandId: 'c1' } } }
+  }
+
+  it('splits an apply span around the replay output', () => {
+    const { commandRanges } = loadModule().__test
+    const entries = [
+      run(10, ' apply 2 --conversation'),
+      { type: 'event', event: { type: 'turn/start', seq: 11, data: { turn: 5, rewindReplay: true } } },
+      { type: 'event', event: { type: 'step/start', seq: 12, data: { turn: 5, step: 1 } } },
+      { type: 'event', event: {
+        type: 'developer/message', seq: 13,
+        surfaceOp: { op: 'replace', startSeq: 5, endSeq: 9 },
+        data: { turn: 5, step: 1, message: { id: 'rewind-replay-cut-x', role: 'developer', content: [], source: { kind: 'rewind-cut', turn: 2, cut: 5 } } },
+      } },
+      { type: 'event', event: {
+        type: 'user/message', seq: 14, surfaceOp: 'append',
+        data: { id: 'rewind-replay-5-y', role: 'user', content: [], source: { kind: 'user' } },
+      } },
+      { type: 'event', event: { type: 'step/end', seq: 15, data: { turn: 5, step: 1 } } },
+      { type: 'event', event: { type: 'turn/end', seq: 16, data: { turn: 5 } } },
+      done(17),
+    ]
+    expect(commandRanges(entries)).toEqual([
+      { start: 10, end: 12, kind: 'command' },
+      { start: 15, end: 17, kind: 'command' },
+    ])
+  })
+
+  it('hides intermediate step boundaries of a multi-step envelope', () => {
+    const { commandRanges } = loadModule().__test
+    const entries = [
+      run(10, ' apply 3 --conversation'),
+      { type: 'event', event: { type: 'turn/start', seq: 11, data: { turn: 5, rewindReplay: true } } },
+      { type: 'event', event: { type: 'step/start', seq: 12, data: { turn: 5, step: 1 } } },
+      { type: 'event', event: {
+        type: 'developer/message', seq: 13,
+        surfaceOp: { op: 'replace', startSeq: 5, endSeq: 9 },
+        data: { turn: 5, step: 1, message: { id: 'rewind-replay-cut-y', role: 'developer', content: [], source: { kind: 'rewind-cut', turn: 3, cut: 5 } } },
+      } },
+      { type: 'event', event: {
+        type: 'user/message', seq: 14, surfaceOp: 'append',
+        data: { id: 'rewind-replay-1-a', role: 'user', content: [], source: { kind: 'user' } },
+      } },
+      { type: 'event', event: {
+        type: 'assistant/message', seq: 15, surfaceOp: 'append',
+        data: { turn: 5, step: 1, message: { id: 'rewind-replay-2-b', role: 'assistant', content: [] } },
+      } },
+      { type: 'event', event: { type: 'step/end', seq: 16, data: { turn: 5, step: 1 } } },
+      { type: 'event', event: { type: 'step/start', seq: 17, data: { turn: 5, step: 2 } } },
+      { type: 'event', event: {
+        type: 'user/message', seq: 18, surfaceOp: 'append',
+        data: { id: 'rewind-replay-3-c', role: 'user', content: [], source: { kind: 'user' } },
+      } },
+      { type: 'event', event: {
+        type: 'assistant/message', seq: 19, surfaceOp: 'append',
+        data: { turn: 5, step: 2, message: { id: 'rewind-replay-4-d', role: 'assistant', content: [] } },
+      } },
+      { type: 'event', event: { type: 'step/end', seq: 20, data: { turn: 5, step: 2 } } },
+      { type: 'event', event: { type: 'turn/end', seq: 21, data: { turn: 5 } } },
+      done(22),
+    ]
+    expect(commandRanges(entries)).toEqual([
+      { start: 10, end: 12, kind: 'command' },
+      { start: 16, end: 17, kind: 'command' },
+      { start: 20, end: 22, kind: 'command' },
+    ])
+  })
+
+  it('keeps hiding a whole list span', () => {
+    const { commandRanges } = loadModule().__test
+    const entries = [run(10, ' list --json --brief'), done(18)]
+    expect(commandRanges(entries)).toEqual([{ start: 10, end: 18, kind: 'command' }])
+  })
+
+
+  it('points at the missing plugin instead of registering the feature', () => {
+    vi.useFakeTimers()
+    try {
+      const { apply } = loadModule()
+      const registered = []
+      const ctx = {
+        get: () => undefined,
+        inject: () => ({ dispose() {} }),
+        effect(body) { const dispose = body(); return () => { if (typeof dispose === 'function') dispose() } },
+        locale: { register: () => () => {}, bind: () => key => key },
+        slots: {
+          inject: (name, callback) => { callback(); return () => {} },
+          register: options => { registered.push(options); return () => {} },
+        },
+      }
+      // A feature registration would touch ctx.commandUi and throw.
+      apply(ctx)
+      expect(registered.some(entry => entry.id === 'rewind.modal')).toBe(false)
+      const notice = registered.find(entry => entry.id === 'rewind.missing-dependency')
+      expect(notice).toMatchObject({ name: 'shell.overlay', locale: 'rewind' })
+      expect(notice.inject().status.getSnapshot()).toBe('waiting')
+      vi.advanceTimersByTime(6000)
+      expect(notice.inject().status.getSnapshot()).toBe('missing')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('reports a provider removed at runtime', () => {
+    vi.useFakeTimers()
+    try {
+      const { watchDependency, createStatusStore } = loadModule().__test
+      let present = true
+      const status = createStatusStore()
+      const ctx = {
+        get: () => (present ? {} : undefined),
+        effect(body) { const dispose = body(); return () => { if (typeof dispose === 'function') dispose() } },
+      }
+      watchDependency(ctx, status)
+      vi.advanceTimersByTime(300)
+      expect(status.getSnapshot()).toBe('ready')
+      present = false
+      vi.advanceTimersByTime(1000)
+      expect(status.getSnapshot()).toBe('missing')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('renders the reminder only once the probe reports the plugin missing', () => {
+    const { MissingDependencyNotice, createStatusStore, REQUIRED_PLUGIN } = loadModule().__test
+    const dict = { missingTitle: 'missing title', missingBody: 'needs {plugin}', missingCommand: 'add {plugin}' }
+    const t = key => dict[key]
+    const status = createStatusStore()
+    expect(MissingDependencyNotice({ status, t })).toBeNull()
+    status.set('missing')
+    const tree = MissingDependencyNotice({ status, t })
+    expect(tree.props.className).toBe('gw-missing')
+    const card = tree.children.find(child => child.props.className === 'gw-missing-card')
+    const [title, body, command] = card.children
+    expect(title.children).toEqual(['missing title'])
+    expect(body.children).toEqual([`needs ${REQUIRED_PLUGIN}`])
+    expect(command.children).toEqual([`add ${REQUIRED_PLUGIN}`])
+  })
+
 })

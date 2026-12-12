@@ -67,7 +67,6 @@ export function planUndo(session: Session, events: readonly SessionEvent[], reco
   return {
     turn: record.turn,
     cut: conversation.shadowed[0] ?? conversation.head,
-    pivot: null,
     copies,
     shadowed: nodes.slice(index),
   }
