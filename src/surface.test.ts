@@ -1,8 +1,9 @@
 /** Surface-replacement tests against a real detached Session. */
 import { describe, expect, it } from 'vitest'
 import { createSystemMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
-import { Session, type SessionEvent, type SessionId } from '@deepseek-ai/dsh-session'
+import type { Session, SessionEvent } from '@deepseek-ai/dsh-session'
 import { RewindError } from './types.js'
+import { makeTestSession } from '../test/session.js'
 import { appendRewindCut, compactionOpen, computeSurfaceCut, hiddenByRewind, rewindMarkers } from './surface.js'
 
 const T0 = 1_800_000_000_000
@@ -35,7 +36,7 @@ function turnEnd(seq: number, time: number, turn: number): unknown {
 
 /** Build a live session from synthetic events. */
 function makeSession(events: unknown[]): Session {
-  return Session.create('session-test' as SessionId, events as readonly SessionEvent[])
+  return makeTestSession('session-test', events)
 }
 
 /** Two completed turns without a system prompt. */

@@ -5,7 +5,10 @@ import { describe, expect, it, vi } from 'vitest'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { CommandInvocation } from '@deepseek-ai/dsh-commands'
 import { createAssistantMessage, createToolResultMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
-import { adoptSessionEvent, KNOWN_SESSION_EVENT_TYPES, Session, type SessionEvent, type SessionId, type SessionSeq } from '@deepseek-ai/dsh-session'
+import {
+  adoptSessionEvent, KNOWN_SESSION_EVENT_TYPES,
+  type Session, type SessionEvent, type SessionHeaderMeta, type SessionSeq,
+} from '@deepseek-ai/dsh-session'
 import { assertReleasedV4Relationships } from '@deepseek-ai/dsh-session-format-v3-to-v4'
 import { deriveTurns, runRewindCommand, type RewindCommandDeps } from './command.js'
 import { appendReplay } from './replay.js'
@@ -18,6 +21,7 @@ import { snapshotTree } from './git/snapshot.js'
 import { workspaceKey } from './paths.js'
 import type { Git } from './git/runner.js'
 import { commitFile, initRepo, NodeGit, rewriteFile, tempDir } from '../test/git-support.js'
+import { makeTestSession } from '../test/session.js'
 
 const T0 = 1_800_000_000_000
 const logger = { info: vi.fn(), warn: vi.fn() }
@@ -75,9 +79,8 @@ function twoTurns(): unknown[] {
 }
 
 /** Build one live session from synthetic events. */
-function makeSession(events: unknown[] = twoTurns(), header: Record<string, unknown> = {}): Session {
-  const session = Session.create('session-cmd' as SessionId, events as readonly SessionEvent[])
-  return Object.assign(session, { header: { ...session.header, cwd: '/work/demo', ...header } })
+function makeSession(events: unknown[] = twoTurns(), header: SessionHeaderMeta = {}): Session {
+  return makeTestSession('session-cmd', events, { cwd: '/work/demo', ...header })
 }
 
 /** Assert the live log still passes the reload-time relationship validator. */

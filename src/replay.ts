@@ -9,7 +9,7 @@
  * so the browser can hide the old tail and the copies without a separate
  * surface marker. Copies keep their original message source.
  */
-import type { MessageId } from '@deepseek-ai/dsh-llm/brand'
+import type { MessageId } from '@deepseek-ai/dsh-llm'
 import type { Message } from '@deepseek-ai/dsh-llm/message'
 import type {} from '@deepseek-ai/dsh-llm/message'
 import type { Session, SessionEvent, SessionEventInput, SessionSeq } from '@deepseek-ai/dsh-session'

@@ -4,7 +4,7 @@
  * prompt prefix is unchanged and no rewind marker is left behind.
  */
 import { randomUUID } from 'node:crypto'
-import type { MessageId } from '@deepseek-ai/dsh-llm/brand'
+import type { MessageId } from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-llm/message'
 import type { Session, SessionEvent, SessionSeq } from '@deepseek-ai/dsh-session'
 import { RewindError } from './types.js'

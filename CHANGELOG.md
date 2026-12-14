@@ -1,3 +1,13 @@
+## 1.1.2 (2026-12-14)
+
+### 🩹 Fixes
+
+- **rewind:** 适配 DSH 0.3 会话数据与品牌导出 ([23141f6e02](https://github.com/sparkjokerben/gooftoken/commit/23141f6e02))
+
+### ❤️ Thank You
+
+- sparkjokerben
+
 ## 1.1.1 (2026-12-12)
 
 ### 🚀 Features

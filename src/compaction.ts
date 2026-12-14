@@ -7,12 +7,12 @@
  */
 import { randomUUID } from 'node:crypto'
 import type { CompactionId } from '@deepseek-ai/dsh-compaction'
-import type { MessageId } from '@deepseek-ai/dsh-llm/brand'
+import type { MessageId } from '@deepseek-ai/dsh-llm'
 import type {
   ContentBlock, FinishReason, GenerateOptions, RequestMessage, StreamChunk, TokenUsage,
 } from '@deepseek-ai/dsh-llm/types'
 import type { Session, SessionEvent, SessionSeq } from '@deepseek-ai/dsh-session'
-import type { CommandId } from '@deepseek-ai/dsh-commands/brand'
+import type { CommandId } from '@deepseek-ai/dsh-commands'
 import { compactionOpen } from './surface.js'
 import { RewindError } from './types.js'
 

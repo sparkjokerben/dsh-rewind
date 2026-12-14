@@ -2,12 +2,13 @@
 import { describe, expect, it } from 'vitest'
 import type { StreamChunk } from '@deepseek-ai/dsh-llm/types'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
-import { Session, type SessionEvent, type SessionId } from '@deepseek-ai/dsh-session'
+import type { Session } from '@deepseek-ai/dsh-session'
 import {
   compactPlan, compactedTurns, hiddenByCompaction, planCompaction,
   type LlmLike, type TokenMeterLike,
 } from './compaction.js'
 import { RewindError } from './types.js'
+import { makeTestSession } from '../test/session.js'
 
 const T0 = 1_800_000_000_000
 
@@ -36,7 +37,7 @@ function twoTurns(): unknown[] {
 
 /** Build one live session from synthetic events. */
 function makeSession(events: unknown[] = twoTurns()): Session {
-  return Session.create('session-compact' as SessionId, events as readonly SessionEvent[])
+  return makeTestSession('session-compact', events)
 }
 
 /** LLM stream yielding text and a terminal reason. */

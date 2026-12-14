@@ -1,30 +1,57 @@
 # @gooftoken/dsh-rewind
 
-DeepSeek Harness plugin: per-turn Git working-tree checkpoints, in-place conversation rewind, and range compaction.
+DeepSeek Harness plugin: snapshots the Git work tree at each turn, rewinds files
+and conversation inside the current session, and compacts a turn range.
 
-- `/rewind` opens a picker in the Web GUI; double-press Escape also opens it. The horizontal action bar offers **Files & conversation**, **Conversation**, **Files**, **Compact after**, and **Compact before**, switched with the left/right arrows. File actions hide themselves when the selected turn has nothing to restore (no usable checkpoint, or the work tree already matches it); when the last rewind can still be undone, an **Undo last rewind** button appears on the left of the footer.
-- Files: each turn start snapshots the repository work tree into a private Git object store; a rewind diffs the snapshot against the current work tree and restores the changed paths. The repository's own index, objects, refs, and commits are never touched.
-- Conversation: a surface replacement returns the model-visible conversation to before the selected turn inside the same session. Background jobs, subagents, and queued input keep running; a plain rewind replaces the tail with an empty developer cut node (no model message, no rewind marker), so the model prefix is exactly the pre-turn prefix and provider prefix caching still applies. When the selected turn was already condensed by a compaction, the plugin replays the pre-compaction messages into the same session: an empty developer cut node replaces the compacted tail and every rebuilt message is appended after it inside one tagged internal turn (one envelope step per restored source turn:step, resolving nested copy chains, so each restored assistant reply keeps its own row), so there is no extra surface marker and every copy is a normal append-surface row. Copies keep their original message source (user prompts stay user rows, context injections stay context rows); copied assistant messages carry matching `tool/call` records so the stored log still passes the harness reload validation. The host's turn cursor is advanced past the internal turn so the next real turn keeps a unique number, and the picker omits that turn, while actual history shows the rebuilt rows in model order and renders a restored compaction checkpoint as the native compaction card. No new session is created. After the rewind, the target turn's original prompt text is restored to the composer so it can be edited and resent (text only; image/file attachments are not recreated).
-- Undo: `/rewind undo`, or the picker's **Undo last rewind** button, restores the files and conversation of the last successful rewind in the same session. The completion toast of a successful files/conversation rewind also offers **Undo**; the undo toast names the halves it actually restored, and a rewind that changed nothing offers no Undo. It is one level and only while nothing moved since the rewind: the complete surface hash and the post-rewind work tree must still match, so a new turn, a compaction, or a manual edit refuses the undo. Undo replaces the rewind output with an empty `rewind-undo` developer cut and appends copies of the shadowed messages inside one tagged internal turn (copied assistants carry matching `tool/call` records and the host turn cursor is advanced); the model prefix returns to its pre-rewind state and the log still reloads. The record lives in the plugin store and is cleared after a successful undo; there is no redo.
-- Compaction: **Compact after** condenses the selected turn and everything after it; **Compact before** condenses everything before it. The routed model writes the summary between turns and the span is replaced with a standard DSH compaction checkpoint; the transcript shows DSH's native "context compacted" marker at that boundary, and **compact after** also collapses the summarized tail so the visible history ends where the model context does. Command result text and JSON are never rendered. Background work is not interrupted.
-- The command works without the Web half: `/rewind list`, `/rewind apply <turn> [--files] [--conversation] [--compact-before|--compact-after] [--dry-run]`, `/rewind undo [--dry-run] [--json]`.
+## Usage
+
+Type `/rewind` in a Web GUI session, or press Escape twice. Up/down selects a
+turn, left/right switches the action, Enter applies:
+
+| Action | Effect |
+| --- | --- |
+| Files & conversation | Restore the work tree to that turn start and return the conversation to before it |
+| Conversation | Return the conversation only |
+| Files | Restore the work tree only |
+| Compact after | Replace that turn and everything after it with a summary |
+| Compact before | Replace everything before it with a summary |
+
+The session is not forked and background work keeps running. After a rewind the
+target turn's prompt returns to the composer, text only, so it can be edited and
+resent. The last rewind can be undone once with `/rewind undo` or the footer's
+**Undo last rewind**, as long as no new turn, compaction, or work-tree change
+has happened since.
+
+```text
+/rewind list [--json]
+/rewind apply <turn> [--files] [--conversation] [--compact-before|--compact-after] [--dry-run] [--json]
+/rewind undo [--dry-run] [--json]
+```
 
 ## Install
 
-Install the bundle into a profile (`Plugins > Add plugin`, or `plugin_manager`) together with its companion `@gooftoken/dsh-gooftoken-ui` bundle (the shared UI library). The Web half needs that plugin's history service: without it, the plugin still loads but shows a bottom reminder naming the missing plugin and the install command, and the picker and toasts are not registered; the Host `/rewind` command keeps working. The reminder follows the provider at runtime: disabling it later shows the reminder, and re-enabling it hides the reminder and restores the UI without a page reload. Requires `git` on the Host and a session working directory inside a Git repository for file rewind. Compaction additionally needs a routed model and a mounted token meter (both part of the standard Web composition).
-
-## Configuration
-
-See [docs/DETAIL.md](docs/DETAIL.md). Defaults: `storageDir=~/.dsh/rewind`, `timeoutMs=30000`, `outputMaxBytes=8388608`, `maxPathsPerRestore=1000`, `retentionDays=30`.
+Install together with `@gooftoken/dsh-gooftoken-ui`. Without it the plugin
+still loads and keeps the `/rewind` command, shows a reminder at the bottom of
+the page, and registers no picker or toast. File rewind needs `git` on the Host
+and a session working directory inside a Git repository.
 
 ## Limits
 
-- Ignored files, files outside the repository, and submodule contents are not covered.
-- Restoring a turn restores the whole work tree at that turn start, including later shell/manual edits and files written by running jobs; the picker states this before you apply, but there is no per-file preview.
-- Rewind is refused while a foreground turn is running; it never cancels background jobs or the running turn. A plain conversation rewind (one that does not replay a compacted prefix) leaves the model prefix unchanged, so the provider prompt cache still applies.
-- Compaction costs one model call, can take tens of seconds, and rewrites the replaced span; subsequent requests rebuild that part of the prompt cache (plain rewind still preserves it). It is refused while a turn runs or another compaction holds the lock.
-- A rewind to before a compaction replays the original messages into the same session. An empty developer cut node replaces the old tail and every rebuilt message is appended inside one tagged internal turn whose steps follow the copied source turns, so copies are append-surface rows the native Chat can render with their original source and order; a restored checkpoint copy renders as the native compaction card instead of a raw user bubble. Copied assistant messages carry matching `tool/call` records so the stored log reloads, the picker omits the internal turn, and the native turn rail drops it with the rest of the hidden tail. Copies occupy log space (assistant stream evidence is not duplicated), the replayed prefix is rewritten so the next request rebuilds it, and the transcript hides the old tail plus the copies; background work is untouched.
-- Undo is one level and must happen before the session moves on: any new turn, compaction, surface change, or work-tree edit after the rewind refuses it. Undo copies messages into the log (rewriting that part of the prompt prefix) and cannot itself be undone; a file restore that skipped gitlink paths may also block undo when the work tree no longer matches the recorded post-rewind tree.
-- Running alongside `dsh-workspace-changes` doubles the per-turn Git snapshot work.
+- File rewind restores the whole work tree at that turn start, including shell
+  edits, manual edits, and files written since by running jobs. Ignored files,
+  files outside the repository, and submodule contents are not covered. HEAD,
+  the index, and commits are untouched.
+- Rewind and compaction are refused while a foreground turn runs. Background
+  work is never interrupted.
+- Compaction costs one model call and may take tens of seconds; conversation
+  rewind does not.
+- The picker compares the current tree against every checkpoint when it opens,
+  which takes a moment in large repositories. It has no per-file preview.
 
-MIT licensed.
+## Configuration
+
+`storageDir=~/.dsh/rewind`, `timeoutMs=30000`, `outputMaxBytes=8388608`,
+`maxPathsPerRestore=1000`, `retentionDays=30`. Mechanics:
+[docs/DESIGN.md](docs/DESIGN.md).
+
+Apache-2.0 licensed.
