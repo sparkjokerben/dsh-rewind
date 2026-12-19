@@ -11,7 +11,7 @@
   "type": "module",
   "main": "./lib/index.js",
   "types": "./lib/index.d.ts",
-  "icon": "./assets/icon.svg",
+  "icon": "./assets/icon.png",
   "keywords": [
     "dsh",
     "dsh-plugin",
@@ -30,7 +30,7 @@
       "default": "./lib/index.js"
     },
     "./locale/*.json": "./locale/*.json",
-    "./icon": "./assets/icon.svg",
+    "./icon": "./assets/icon.png",
     "./package.json": "./package.json",
     "./client": "./client.js"
   },
