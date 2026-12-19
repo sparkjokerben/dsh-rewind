@@ -1,3 +1,13 @@
+## 1.1.6 (2026-12-19)
+
+### 🚀 Features
+
+- **dsh-rewind:** 换用新的应用图标 ([#140](https://github.com/sparkjokerben/gooftoken/pull/140))
+
+### ❤️ Thank You
+
+- Yanbin Shen
+
 ## 1.1.5 (2026-12-18)
 
 This was a version bump only for dsh-rewind to align it with other projects, there were no code changes.
