@@ -1,3 +1,7 @@
+## 1.1.7 (2026-12-24)
+
+This was a version bump only for dsh-rewind to align it with other projects, there were no code changes.
+
 ## 1.1.6 (2026-12-19)
 
 ### 🚀 Features
