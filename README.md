@@ -1,57 +1,27 @@
-# @gooftoken/dsh-rewind
+# 倒带
 
-DeepSeek Harness plugin: snapshots the Git work tree at each turn, rewinds files
-and conversation inside the current session, and compacts a turn range.
+「倒带」在每个对话轮次开始时为 Git 工作树保存检查点，让你可以在当前会话中回退文件、回退对话，或把一段轮次压缩成摘要。后台任务、子代理和正在运行的进程会继续运行。
 
-## Usage
+## 打开倒带
 
-Type `/rewind` in a Web GUI session, or press Escape twice. Up/down selects a
-turn, left/right switches the action, Enter applies:
+在 Web 会话中输入 `/rewind`，或连续按两次 `Esc`。在弹出的检查点列表中选择要回到的轮次，用上下方向键切换轮次，左右方向键切换操作，按 `Enter` 执行。
 
-| Action | Effect |
+## 可执行的操作
+
+| 操作 | 效果 |
 | --- | --- |
-| Files & conversation | Restore the work tree to that turn start and return the conversation to before it |
-| Conversation | Return the conversation only |
-| Files | Restore the work tree only |
-| Compact after | Replace that turn and everything after it with a summary |
-| Compact before | Replace everything before it with a summary |
+| **文件与对话** | 把工作树恢复到所选轮次开始时的状态，并把对话退回到该轮之前。 |
+| **文件** | 只恢复工作树到所选轮次开始时的状态，对话保持原样。 |
+| **对话** | 只把对话退回到所选轮次之前，工作树保持原样。 |
+| **压缩此前** | 把所选轮次之前的对话压成一条摘要，该轮及之后的原文保留。 |
+| **压缩此后** | 把所选轮次及之后的对话压成一条摘要，之前的原文保留。 |
 
-The session is not forked and background work keeps running. After a rewind the
-target turn's prompt returns to the composer, text only, so it can be edited and
-resent. The last rewind can be undone once with `/rewind undo` or the footer's
-**Undo last rewind**, as long as no new turn, compaction, or work-tree change
-has happened since.
+文件检查点以 Git 工作树为基准。恢复时会同时还原该轮之后的编辑、命令写入和新建文件，让工作树回到所选轮次开始时的样子。对话回退后，所选轮次的原始提问会以纯文本回到输入框，可以修改后重新发送。
 
-```text
-/rewind list [--json]
-/rewind apply <turn> [--files] [--conversation] [--compact-before|--compact-after] [--dry-run] [--json]
-/rewind undo [--dry-run] [--json]
-```
+## 压缩与撤销
 
-## Install
+选择「压缩此前」或「压缩此后」会调用当前模型生成摘要，并用摘要替换所选区间，让上下文更紧凑。
 
-Install together with `@gooftoken/dsh-gooftoken-ui`. Without it the plugin
-still loads and keeps the `/rewind` command, shows a reminder at the bottom of
-the page, and registers no picker or toast. File rewind needs `git` on the Host
-and a session working directory inside a Git repository.
+最近一次回退可以通过 `/rewind undo` 或页面底部的 **撤销上次回退** 撤销一次。只要回退之后没有开始新轮次、再次压缩或改动工作树，文件和对话都能恢复到回退前的状态。
 
-## Limits
-
-- File rewind restores the whole work tree at that turn start, including shell
-  edits, manual edits, and files written since by running jobs. Ignored files,
-  files outside the repository, and submodule contents are not covered. HEAD,
-  the index, and commits are untouched.
-- Rewind and compaction are refused while a foreground turn runs. Background
-  work is never interrupted.
-- Compaction costs one model call and may take tens of seconds; conversation
-  rewind does not.
-- The picker compares the current tree against every checkpoint when it opens,
-  which takes a moment in large repositories. It has no per-file preview.
-
-## Configuration
-
-`storageDir=~/.dsh/rewind`, `timeoutMs=30000`, `outputMaxBytes=8388608`,
-`maxPathsPerRestore=1000`, `retentionDays=30`. Mechanics:
-[docs/DESIGN.md](docs/DESIGN.md).
-
-Apache-2.0 licensed.
+启用倒带时请一并启用 Gooftoken UI 插件，以加载历史适配和底部操作提示。

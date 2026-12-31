@@ -1,6 +1,6 @@
 {
   "name": "@gooftoken/dsh-rewind",
-  "version": "1.1.11",
+  "version": "1.1.12",
   "description": "DeepSeek Harness plugin: Git working-tree checkpoints and in-place conversation rewind.",
   "license": "Apache-2.0",
   "repository": {
@@ -58,7 +58,6 @@
     "client.js",
     "locale",
     "assets",
-    "docs",
     "cordis.patch.yml",
     "README.md",
     "LICENSE"

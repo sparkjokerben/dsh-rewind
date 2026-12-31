@@ -1,3 +1,7 @@
+## 1.1.12 (2026-12-31)
+
+This was a version bump only for dsh-rewind to align it with other projects, there were no code changes.
+
 ## 1.1.11 (2026-12-30)
 
 This was a version bump only for dsh-rewind to align it with other projects, there were no code changes.
