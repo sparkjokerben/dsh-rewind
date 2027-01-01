@@ -1,4 +1,3 @@
-/** Validate and plan an undo of the last applied rewind. */
 import { createHash } from 'node:crypto'
 import type { Session, SessionEvent } from '@deepseek-ai/dsh-session'
 import type { ReplayPlan } from './replay.js'
@@ -6,35 +5,18 @@ import { openTurn } from './replay.js'
 import type { UndoRecord } from './types.js'
 import { RewindError } from './types.js'
 
-/** Stable fingerprint of one model surface's node order. */
 export function surfaceHash(nodes: readonly number[]): string {
   return createHash('sha256').update(nodes.join(',')).digest('hex')
 }
 
-/** Undo facts the picker and command share. */
 export interface UndoAvailability {
-  /** Turn the rewound conversation returned to before. */
   turn: number
-  /** Unix epoch milliseconds when the rewind was applied. */
   at: number
-  /** Whether the rewind restored files. */
   files: boolean
-  /** Whether the rewind changed the conversation. */
   conversation: boolean
-  /** Whether the rewind can still be undone right now. */
   available: boolean
 }
 
-/**
- * Plan the rebuild that restores the surface a rewind replaced: an empty
- * developer cut replaces the rewind's suffix, and the shadowed messages are
- * copied back after it.
- * @param session - live session whose surface is undoed.
- * @param events - complete session log.
- * @param record - undo record written by the rewind.
- * @returns the replay plan, with a cut head and every shadowed message as a copy.
- * @throws RewindError when the conversation moved on since the rewind.
- */
 export function planUndo(session: Session, events: readonly SessionEvent[], record: UndoRecord): ReplayPlan {
   const conversation = record.conversation
   if (conversation === undefined) {
@@ -72,14 +54,6 @@ export function planUndo(session: Session, events: readonly SessionEvent[], reco
   }
 }
 
-/**
- * Cheap availability check for the list command and picker. File drift is
- * checked by the undo itself, which needs a work-tree snapshot.
- * @param session - live session.
- * @param events - complete session log.
- * @param record - stored undo record, if any.
- * @returns the undo summary, or undefined when nothing was recorded.
- */
 export function undoAvailability(
   session: Session,
   events: readonly SessionEvent[],

@@ -1,4 +1,3 @@
-/** Surface-replacement tests against a real detached Session. */
 import { describe, expect, it } from 'vitest'
 import { createSystemMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { Session, SessionEvent } from '@deepseek-ai/dsh-session'
@@ -8,7 +7,6 @@ import { appendRewindCut, compactionOpen, computeSurfaceCut, hiddenByRewind, rew
 
 const T0 = 1_800_000_000_000
 
-/** One appended user message event. */
 function userEvent(seq: number, time: number, text: string): unknown {
   return {
     type: 'user/message',
@@ -19,27 +17,22 @@ function userEvent(seq: number, time: number, text: string): unknown {
   }
 }
 
-/** One appended system prompt event. */
 function systemEvent(seq: number, time: number, text: string): unknown {
   return { type: 'system/message', seq, time, data: { turn: 1, step: 1, message: createSystemMessage(text) }, surfaceOp: 'append' }
 }
 
-/** One turn boundary event pair member. */
 function turnStart(seq: number, time: number, turn: number): unknown {
   return { type: 'turn/start', seq, time, data: { turn } }
 }
 
-/** One completed turn boundary. */
 function turnEnd(seq: number, time: number, turn: number): unknown {
   return { type: 'turn/end', seq, time, data: { turn, reason: { kind: 'completed' } } }
 }
 
-/** Build a live session from synthetic events. */
 function makeSession(events: unknown[]): Session {
   return makeTestSession('session-test', events)
 }
 
-/** Two completed turns without a system prompt. */
 function twoTurns(): unknown[] {
   return [
     turnStart(0, T0, 1),

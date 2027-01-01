@@ -1,8 +1,3 @@
-/**
- * Record one Git working-tree checkpoint at the start of each top-level turn.
- * Every tool waits for the turn's baseline before it runs, so the snapshot is
- * taken before any tool can mutate the work tree.
- */
 import type { Session, SessionEvent } from '@deepseek-ai/dsh-session'
 import type { Git } from './git/runner.js'
 import { snapshotTree } from './git/snapshot.js'
@@ -11,12 +6,10 @@ import { workspaceKey } from './paths.js'
 import type { CheckpointStore } from './store.js'
 import type { LoggerLike } from './types.js'
 
-/** Tool execution facts the pre-execute listener can await on. */
 export interface ToolExecutionLike {
   readonly agent?: { readonly session: Session } | undefined
 }
 
-/** One session's serialized snapshot queue. */
 interface SessionState {
   turn: number
   chain: Promise<void>
@@ -24,7 +17,6 @@ interface SessionState {
   abort: AbortController
 }
 
-/** Everything the recorder needs from the plugin composition. */
 export interface RecorderOptions {
   store: CheckpointStore
   workspaces: WorkspaceResolver
@@ -32,38 +24,30 @@ export interface RecorderOptions {
   workingDirectory: { get(session: Session): string } | undefined
   logger: LoggerLike
   lifetime: AbortSignal
-  /** Test seam: takes the baseline tree; defaults to the real Git snapshot. */
   snapshot?: (git: Git, workspace: Awaited<ReturnType<WorkspaceResolver['forCwd']>>, signal: AbortSignal) => Promise<string>
 }
 
-/** Whether a session is a top-level conversation the recorder snapshots. */
 function isTopLevel(session: Session): boolean {
   return session.header.origin !== 'subagent' && (session.header.delegationDepth ?? 0) === 0
 }
 
-/** Incomplete checkpoint facts for a turn whose baseline could not be taken. */
 function incomplete(turn: number, at: number, cwd: string, repoRoot: string, reason: string) {
   return {
     turn, at, cwd, repoRoot, workspaceKey: workspaceKey(repoRoot), beforeTree: '', complete: false, reason,
   }
 }
 
-/** Git checkpoint recorder for live sessions. */
 export class SnapshotRecorder {
   private readonly states = new Map<string, SessionState>()
   private readonly sessions = new Map<string, Session>()
 
   constructor(private readonly options: RecorderOptions) {}
 
-  /** Observe one committed session event; `turn/start` queues a snapshot. */
   observe(session: Session, event: SessionEvent): void {
-    // Only top-level sessions are retained for parent lookup, so subagent
-    // sessions observed for their events do not pin the process.
     if (isTopLevel(session)) this.sessions.set(session.id, session)
     if (event.type === 'turn/start') this.startTurn(session, event.data.turn, event.time)
   }
 
-  /** Wait for the pending baseline of the session behind one tool execution. */
   async settleFor(execution: ToolExecutionLike): Promise<void> {
     const session = execution.agent?.session
     if (session === undefined) return
@@ -71,7 +55,6 @@ export class SnapshotRecorder {
     await state?.current?.catch(() => {})
   }
 
-  /** Abort and forget one disposed session. */
   forget(session: Session): void {
     const state = this.states.get(session.id)
     this.states.delete(session.id)
@@ -79,7 +62,6 @@ export class SnapshotRecorder {
     state?.abort.abort()
   }
 
-  /** Abort every pending baseline and wait for settlement. */
   async dispose(): Promise<void> {
     const pending: Promise<void>[] = []
     for (const state of this.states.values()) {
@@ -91,7 +73,6 @@ export class SnapshotRecorder {
     await Promise.all(pending)
   }
 
-  /** Find the tracked top-level state behind a session, walking subagent ancestry. */
   private stateBehind(session: Session): SessionState | undefined {
     let current: Session | undefined = session
     for (let depth = 0; depth < 8 && current !== undefined; depth += 1) {
@@ -103,7 +84,6 @@ export class SnapshotRecorder {
     return undefined
   }
 
-  /** Queue the baseline of one top-level turn. */
   private startTurn(session: Session, turn: number, at: number): void {
     if (!isTopLevel(session)) return
     const cwd = this.options.workingDirectory?.get(session) ?? session.header.cwd
@@ -121,7 +101,6 @@ export class SnapshotRecorder {
     state.chain = task.catch(() => {})
   }
 
-  /** Take and store one turn's baseline tree, recording an incomplete checkpoint on failure. */
   private async capture(
     sessionId: string,
     turn: number,

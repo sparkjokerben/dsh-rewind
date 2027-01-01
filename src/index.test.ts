@@ -1,4 +1,3 @@
-/** Plugin wiring: command registration, listeners, and disposal. */
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
@@ -8,7 +7,6 @@ import { apply } from './index.js'
 import { DEFAULT_CONFIG } from './config.js'
 import { tempDir } from '../test/git-support.js'
 
-/** Build one fake Cordis context capturing registrations. */
 function makeHarness() {
   const commands: Array<{ name: string }> = []
   const listeners = new Map<string, Array<(first?: unknown, second?: unknown) => unknown>>()
@@ -50,7 +48,6 @@ function makeHarness() {
   return { ctx, commands, listeners, fire, disposers, effect, on, logger }
 }
 
-/** Fake session with a working directory. */
 function makeSession(): Session {
   return { id: 'session-index', header: { cwd: '/work/demo' } } as unknown as Session
 }

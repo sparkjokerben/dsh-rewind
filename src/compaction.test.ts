@@ -1,4 +1,3 @@
-/** Idle-range compaction planning, transaction, and failure isolation. */
 import { describe, expect, it } from 'vitest'
 import type { StreamChunk } from '@deepseek-ai/dsh-llm/types'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
@@ -12,7 +11,6 @@ import { makeTestSession } from '../test/session.js'
 
 const T0 = 1_800_000_000_000
 
-/** One appended user message event. */
 function userEvent(seq: number, time: number, text: string): unknown {
   return {
     type: 'user/message',
@@ -23,7 +21,6 @@ function userEvent(seq: number, time: number, text: string): unknown {
   }
 }
 
-/** Two completed turns with one prompt each. */
 function twoTurns(): unknown[] {
   return [
     { type: 'turn/start', seq: 0, time: T0, data: { turn: 1 } },
@@ -35,12 +32,10 @@ function twoTurns(): unknown[] {
   ]
 }
 
-/** Build one live session from synthetic events. */
 function makeSession(events: unknown[] = twoTurns()): Session {
   return makeTestSession('session-compact', events)
 }
 
-/** LLM stream yielding text and a terminal reason. */
 function fakeLlm(text: string, finish: StreamChunk = { type: 'finish', reason: { kind: 'stop' } }): LlmLike {
   return {
     stream: async function* () {
@@ -52,7 +47,6 @@ function fakeLlm(text: string, finish: StreamChunk = { type: 'finish', reason: {
   }
 }
 
-/** Token meter over the session's current surface. */
 function fakeMeter(): TokenMeterLike {
   return {
     measure: session => ({

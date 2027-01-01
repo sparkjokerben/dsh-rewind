@@ -1,4 +1,3 @@
-/** Detached Session construction for tests over the 0.3 Session data API. */
 import { buildSessionHeader, checkSessionLog } from '@deepseek-ai/dsh-session'
 import type { SessionEvent, SessionHeaderMeta, SessionId } from '@deepseek-ai/dsh-session'
 import { ArraySessionData } from '@deepseek-ai/dsh-session-data'
@@ -15,8 +14,6 @@ const emptyToolHistory = {
   history: { tools: [], updates: [] },
 }
 
-// ArraySessionData forwards state reads to its bound service; these tests only
-// read the empty kernel states Session.requestHeader/toolHistory expect.
 const sessionData = {
   getState: (_data: unknown, key: string) => {
     if (key === 'requestHeader' || key === 'requestContext') return { value: null, meta: {} }

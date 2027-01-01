@@ -1,11 +1,9 @@
-/** Test-only Git adapter over the Node child_process module. */
 import { spawn } from 'node:child_process'
 import { mkdtemp, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Git, GitOptions, GitResult } from '../src/git/runner.js'
 
-/** Run git with the given argv, environment, cwd, and optional stdin. */
 function runNodeGit(args: readonly string[], options: GitOptions): Promise<GitResult> {
   return new Promise((resolve, reject) => {
     const child = spawn('git', [...args], {
@@ -34,26 +32,22 @@ function runNodeGit(args: readonly string[], options: GitOptions): Promise<GitRe
   })
 }
 
-/** The Git face backed by the Node git executable. */
 export class NodeGit implements Git {
   run(args: readonly string[], options: GitOptions): Promise<GitResult> {
     return runNodeGit(args, options)
   }
 }
 
-/** One temporary repository with a deterministic identity. */
 export interface TempRepo {
   root: string
   git: NodeGit
   signal: AbortSignal
 }
 
-/** Create a temporary directory. */
 export async function tempDir(prefix: string): Promise<string> {
   return mkdtemp(join(tmpdir(), prefix))
 }
 
-/** Initialize one temporary repository with a local commit identity. */
 export async function initRepo(): Promise<TempRepo> {
   const root = await tempDir('dsh-rewind-git-')
   const git = new NodeGit()
@@ -65,11 +59,6 @@ export async function initRepo(): Promise<TempRepo> {
   return { root, git, signal }
 }
 
-/**
- * Rewrite one work-tree file and move its mtime to the next second.
- * Git compares stat at second resolution, so an equal-size rewrite landing in
- * the same second as the index entry is otherwise reported as unchanged.
- */
 export async function rewriteFile(repo: TempRepo, path: string, content: string): Promise<void> {
   const file = join(repo.root, path)
   await writeFile(file, content)
@@ -77,7 +66,6 @@ export async function rewriteFile(repo: TempRepo, path: string, content: string)
   await utimes(file, next, next)
 }
 
-/** Write and stage one file, then commit everything staged. */
 export async function commitFile(repo: TempRepo, path: string, content: string, message = 'init'): Promise<void> {
   await writeFile(join(repo.root, path), content)
   await repo.git.run(['add', '-A'], { cwd: repo.root, signal: repo.signal })

@@ -1,4 +1,3 @@
-/** Real-git integration tests for the private-object-store snapshot and restore. */
 import { createHash } from 'node:crypto'
 import { chmod, lstat, mkdir, readFile, readlink, rm, symlink, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -8,7 +7,6 @@ import { locateWorkspace } from '../src/git/workspace.js'
 import { workspaceKey } from '../src/paths.js'
 import { commitFile, initRepo, rewriteFile, tempDir } from './git-support.js'
 
-/** Hash of the repository's own index, to prove snapshots never write it. */
 async function indexDigest(root: string): Promise<string> {
   try {
     return createHash('sha256').update(await readFile(join(root, '.git', 'index'))).digest('hex')
@@ -17,7 +15,6 @@ async function indexDigest(root: string): Promise<string> {
   }
 }
 
-/** Resolve the workspace with a scratch directory under a temp storage root. */
 async function workspaceOf(repo: Awaited<ReturnType<typeof initRepo>>, storageDir: string) {
   const workspace = await locateWorkspace(repo.git, repo.root, async root => join(storageDir, workspaceKey(root)), repo.signal, storageDir)
   if (workspace === null) throw new Error('repository was not located')
@@ -161,8 +158,6 @@ describe('git checkpoints', () => {
     const workspace = await workspaceOf(repo, storageDir)
     const checkpoint = await snapshotTree(repo.git, workspace, repo.signal)
     const links = await gitlinkPaths(repo.git, workspace, checkpoint, 8 * 1024 * 1024, repo.signal)
-    // A nested repository may be skipped or recorded as a gitlink depending on
-    // git's advice settings; either way it is never listed with its contents.
     const listing = (await repo.git.run(['ls-tree', '-r', '--name-only', checkpoint], {
       cwd: repo.root, signal: repo.signal,
     })).stdout
@@ -203,7 +198,6 @@ describe('git checkpoints in a linked worktree', () => {
     expect(changes.map(change => change.path)).toEqual(['shared.txt'])
     await restoreTreePaths(repo.git, workspace, checkpoint, changes.map(change => change.path), repo.signal)
     expect(await readFile(join(target, 'shared.txt'), 'utf8')).toBe('base\n')
-    // The main checkout was never touched by the worktree snapshot.
     expect(await readFile(join(repo.root, 'shared.txt'), 'utf8')).toBe('base\n')
   })
 })

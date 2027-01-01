@@ -21,7 +21,6 @@ afterEach(() => {
   if (globalThis.window !== undefined) delete globalThis.window.__gooftokenMissingUiNotice
 })
 
-/** Minimal React surface the factory touches at definition time. */
 const react = {
   Fragment: Symbol.for('react.fragment'),
   createElement(type, props, ...children) {
@@ -33,7 +32,6 @@ const react = {
   useSyncExternalStore: (subscribe, getSnapshot) => getSnapshot(),
 }
 
-/** Load the returned module definition with the fake React runtime. */
 function loadModule() {
   const definition = factory(() => react)
   expect(definition.inject).toContain('slots')
@@ -172,13 +170,11 @@ describe('rewind client helpers', () => {
     expect(rewindRanges(pair('c', 'success', 'apply 2 --dry-run'))).toEqual([{ start: 5, end: 7, kind: 'command' }])
     expect(rewindRanges(pair('d', 'success', 'list'))).toEqual([])
     expect(rewindRanges(pair('e', 'success', 'list --json'))).toEqual([{ start: 5, end: 7, kind: 'command' }])
-    // Compaction result text and raw JSON never belong in the transcript.
     expect(rewindRanges(pair('f', 'success', 'apply 2 --compact-before'))).toEqual([{ start: 5, end: 7, kind: 'command' }])
     expect(rewindRanges(pair('g', 'error', 'apply 2 --compact-after'))).toEqual([{ start: 5, end: 7, kind: 'command' }])
     expect(rewindRanges(pair('h', 'success', 'apply 2 --compact-after --json'))).toEqual([{ start: 5, end: 7, kind: 'command' }])
   })
 
-  /** One plugin compaction: target turn start, command pair, summary, checkpoint. */
   const compactionEntries = ({ direction = 'after', withCommand = true } = {}) => [
     { type: 'event', event: { type: 'turn/start', seq: 40, data: { turn: 3 } } },
     ...withCommand ? [
@@ -218,7 +214,6 @@ describe('rewind client helpers', () => {
       tokenCount: 99,
     }])
     expect(compactionRecords(compactionEntries({ direction: 'before' }))[0].hideFrom).toBeUndefined()
-    // A native compaction has no `/rewind apply` run; it keeps its own placement.
     expect(compactionRecords(compactionEntries({ withCommand: false }))).toEqual([])
   })
 
@@ -240,7 +235,6 @@ describe('rewind client helpers', () => {
       checkpointSeq: 54,
       anchorSeq: 40,
     }])
-    // A native compaction is not plugin-owned, so it keeps its own placement.
     expect(rewindEffects(compactionEntries({ withCommand: false })).markers).toEqual([])
   })
 
@@ -338,8 +332,6 @@ describe('rewind client helpers', () => {
         surfaceOp: { op: 'replace', startSeq: 2, endSeq: 3 },
       } },
     ]
-    // Compaction only rewrites the model surface; the browser transcript keeps
-    // the shadowed messages above the native marker.
     expect(rewindRanges(entries)).toEqual([])
   })
 
@@ -571,8 +563,6 @@ describe('rewind client helpers', () => {
     const body = source.slice(start, end)
     const guard = body.indexOf('if (!modal.open) return null')
     expect(guard).toBeGreaterThan(-1)
-    // React counts hooks by call order: a hook after the early return runs
-    // only while the modal is open and crashes the slot with error #310.
     expect(body.lastIndexOf('React.use')).toBeLessThan(guard)
   })
 
@@ -781,7 +771,6 @@ describe('rewind client helpers', () => {
           register: options => { registered.push(options); return () => {} },
         },
       }
-      // A feature registration would touch ctx.commandUi and throw.
       apply(ctx)
       expect(registered.some(entry => entry.id === 'rewind.modal')).toBe(false)
       const notice = registered.find(entry => entry.id === 'rewind.missing-dependency')

@@ -1,4 +1,3 @@
-/** Durable per-session checkpoint index under the plugin storage directory. */
 import { readdir, stat, unlink } from 'node:fs/promises'
 import { join } from 'node:path'
 import { readJsonFile, removePath, sha256, workspaceKey, writeJsonAtomic } from './paths.js'
@@ -6,15 +5,12 @@ import type {
   Checkpoint, LoggerLike, SessionRecord, UndoConversation, UndoFiles, UndoRecord,
 } from './types.js'
 
-/** Milliseconds in one day. */
 const DAY_MS = 24 * 60 * 60 * 1000
 
-/** File-name-safe spelling of one session id. */
 function sessionFileName(sessionId: string): string {
   return /^[A-Za-z0-9][A-Za-z0-9._-]{0,120}$/.test(sessionId) ? sessionId : sha256(sessionId).slice(0, 40)
 }
 
-/** Validate one stored checkpoint; unknown or malformed entries are dropped. */
 function parseCheckpoint(value: unknown): Checkpoint | undefined {
   if (typeof value !== 'object' || value === null) return undefined
   const record = value as Record<string, unknown>
@@ -45,12 +41,10 @@ function parseCheckpoint(value: unknown): Checkpoint | undefined {
   }
 }
 
-/** Whether a JSON value is a non-negative safe integer. */
 function isCount(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
 }
 
-/** Validate one stored undo record; malformed records are dropped. */
 function parseUndo(value: unknown): UndoRecord | undefined {
   if (typeof value !== 'object' || value === null) return undefined
   const record = value as Record<string, unknown>
@@ -97,7 +91,6 @@ function parseUndo(value: unknown): UndoRecord | undefined {
   }
 }
 
-/** Load-and-validate one stored session record. */
 function parseSessionRecord(value: unknown, sessionId: string): SessionRecord {
   const empty: SessionRecord = { version: 1, sessionId, checkpoints: [] }
   if (typeof value !== 'object' || value === null) return empty
@@ -115,16 +108,10 @@ function parseSessionRecord(value: unknown, sessionId: string): SessionRecord {
   return { version: 1, sessionId, checkpoints, ...(undo === undefined ? {} : { undo }) }
 }
 
-/** Checkpoint index for one plugin storage directory. */
 export class CheckpointStore {
   private readonly sessionsDir: string
   private readonly workspacesDir: string
 
-  /**
-   * @param root - plugin storage directory.
-   * @param retentionDays - days a session index is retained.
-   * @param logger - warning sink.
-   */
   constructor(
     root: string,
     private readonly retentionDays: number,
@@ -134,19 +121,16 @@ export class CheckpointStore {
     this.workspacesDir = join(root, 'workspaces')
   }
 
-  /** Read one session record, or an empty record when absent or malformed. */
   async load(sessionId: string): Promise<SessionRecord> {
     const value = await readJsonFile(this.fileOf(sessionId))
     if (value === undefined) return { version: 1, sessionId, checkpoints: [] }
     return parseSessionRecord(value, sessionId)
   }
 
-  /** Read one turn's checkpoint. */
   async checkpoint(sessionId: string, turn: number): Promise<Checkpoint | undefined> {
     return (await this.load(sessionId)).checkpoints.find(checkpoint => checkpoint.turn === turn)
   }
 
-  /** Insert or replace one turn's checkpoint. Callers serialize per session. */
   async saveCheckpoint(sessionId: string, checkpoint: Checkpoint): Promise<void> {
     const record = await this.load(sessionId)
     const checkpoints = record.checkpoints.filter(entry => entry.turn !== checkpoint.turn)
@@ -160,12 +144,10 @@ export class CheckpointStore {
     })
   }
 
-  /** Read the last undoable rewind, when one was recorded. */
   async loadUndo(sessionId: string): Promise<UndoRecord | undefined> {
     return (await this.load(sessionId)).undo
   }
 
-  /** Replace the undo record. Callers serialize per session. */
   async saveUndo(sessionId: string, undo: UndoRecord): Promise<void> {
     const record = await this.load(sessionId)
     await writeJsonAtomic(this.fileOf(sessionId), {
@@ -176,18 +158,12 @@ export class CheckpointStore {
     })
   }
 
-  /** Drop the undo record after a successful undo. */
   async clearUndo(sessionId: string): Promise<void> {
     const record = await this.load(sessionId)
     if (record.undo === undefined) return
     await writeJsonAtomic(this.fileOf(sessionId), { version: 1, sessionId, checkpoints: record.checkpoints })
   }
 
-  /**
-   * Drop indexes older than the retention window, then remove object stores
-   * that no surviving index references.
-   * @param now - epoch milliseconds used as the cutoff.
-   */
   async prune(now = Date.now()): Promise<void> {
     const cutoff = now - this.retentionDays * DAY_MS
     const referenced = new Set<string>()
@@ -238,7 +214,6 @@ export class CheckpointStore {
     }
   }
 
-  /** Absolute index file for one session. */
   private fileOf(sessionId: string): string {
     return join(this.sessionsDir, `${sessionFileName(sessionId)}.json`)
   }

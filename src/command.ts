@@ -1,7 +1,3 @@
-/**
- * `/rewind`: list checkpoints and apply a file, conversation, or compaction
- * change inside one idle maintenance task.
- */
 import type { CommandInvocation, CommandResult } from '@deepseek-ai/dsh-commands'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm/types'
 import type { Session, SessionEvent } from '@deepseek-ai/dsh-session'
@@ -20,9 +16,7 @@ import type {
 } from './types.js'
 import { RewindError } from './types.js'
 
-/** Prompt preview length used by the checkpoint list. */
 const PROMPT_PREVIEW_LIMIT = 80
-/** Path samples printed in one command result. */
 const PATH_SAMPLE_LIMIT = 8
 
 const USAGE = [
@@ -32,10 +26,8 @@ const USAGE = [
   '  /rewind undo [--dry-run] [--json]',
 ].join('\n')
 
-/** One rewind intent the picker and grammar share. */
 export type ApplyMode = 'both' | 'files' | 'conversation' | 'compact-before' | 'compact-after'
 
-/** Host dependencies the command needs. */
 export interface RewindCommandDeps {
   config: Config
   store: CheckpointStore
@@ -47,7 +39,6 @@ export interface RewindCommandDeps {
   logger: LoggerLike
 }
 
-/** Parsed command line. */
 type Parsed =
   | { kind: 'help' }
   | { kind: 'invalid'; message: string }
@@ -55,7 +46,6 @@ type Parsed =
   | { kind: 'apply'; turn: number; mode: ApplyMode; dryRun: boolean; json: boolean }
   | { kind: 'undo'; dryRun: boolean; json: boolean }
 
-/** File half of one applied rewind. */
 interface FileOutcome {
   restored: number
   deleted: number
@@ -63,15 +53,12 @@ interface FileOutcome {
   paths: string[]
 }
 
-/** Conversation half of one applied rewind. */
 interface ConversationOutcome {
   changed: boolean
   replaced: number
-  /** Number of messages re-appended for a pre-compaction turn. */
   replayed?: number
 }
 
-/** One checkpoint-list row, shared by the text and JSON forms. */
 interface ListRow {
   turn: number
   at: number
@@ -82,12 +69,10 @@ interface ListRow {
   compacted: boolean
 }
 
-/** Whether one command failure is expected and safe to render. */
 function errorResult(text: string): CommandResult {
   return { kind: 'error', text }
 }
 
-/** Collapse a message's text blocks into one bounded preview line. */
 function preview(content: readonly ContentBlock[], limit: number): string {
   let text = ''
   for (const block of content) {
@@ -99,15 +84,9 @@ function preview(content: readonly ContentBlock[], limit: number): string {
   return normalized.length > limit - 1 ? `${normalized.slice(0, limit - 1).trimEnd()}…` : normalized
 }
 
-/**
- * Fold turn boundaries, start times, and first human prompt previews.
- * @param events - complete session log.
- * @returns turns in ascending order.
- */
 export function deriveTurns(events: readonly SessionEvent[]): TurnFacts[] {
   const turns: TurnFacts[] = []
   let current: TurnFacts | undefined
-  /** Internal replay turn opened by this plugin; it is not a user-visible turn. */
   let internal: number | undefined
   for (const event of events) {
     if (event.type === 'turn/start') {
@@ -142,12 +121,10 @@ export function deriveTurns(events: readonly SessionEvent[]): TurnFacts[] {
   return turns
 }
 
-/** Whether a session is a subagent conversation the command refuses to rewind. */
 function isSubagent(session: Session): boolean {
   return session.header.origin === 'subagent' || (session.header.delegationDepth ?? 0) > 0
 }
 
-/** Parse the command's own grammar. */
 function parse(rawInput: string): Parsed {
   const tokens = rawInput.trim().split(/\s+/).filter(token => token !== '')
   if (tokens.length === 0) return { kind: 'help' }
@@ -187,26 +164,16 @@ function parse(rawInput: string): Parsed {
   return { kind: 'invalid', message: USAGE }
 }
 
-/** Bounded path sample for one human-readable result. */
 function pathSample(paths: readonly string[]): string {
   if (paths.length === 0) return ''
   const sample = paths.slice(0, PATH_SAMPLE_LIMIT).join(', ')
   return paths.length > PATH_SAMPLE_LIMIT ? `${sample} (+${String(paths.length - PATH_SAMPLE_LIMIT)} more)` : sample
 }
 
-/** Human-readable failure list. */
 function failureText(failures: readonly RestoreFailure[]): string {
   return failures.slice(0, PATH_SAMPLE_LIMIT).map(failure => `${failure.path}: ${failure.reason}`).join('; ')
 }
 
-/**
- * Compare the current work tree with every recorded checkpoint tree.
- * Turns without a usable checkpoint report why files cannot be restored.
- * @param deps - host dependencies.
- * @param sessionId - session whose index is read.
- * @param signal - cancellation for the Git calls.
- * @returns per-turn file state; unknown when it could not be measured.
- */
 async function fileStates(
   deps: RewindCommandDeps,
   sessionId: string,
@@ -244,7 +211,6 @@ async function fileStates(
   return states
 }
 
-/** List rewindable turns, file-change state, and whether a turn is still visible. */
 async function listCheckpoints(
   deps: RewindCommandDeps,
   invocation: CommandInvocation,
@@ -305,30 +271,23 @@ async function listCheckpoints(
   }
 }
 
-/** One prepared work-tree restore: everything needed before writing. */
 interface TreeRestorePlan {
   git: Git
   workspace: GitWorkspace
-  /** Tree whose entries are written back. */
   tree: string
-  /** Work-tree snapshot taken now. */
   currentTree: string
   write: string[]
   remove: string[]
   skipped: string[]
 }
 
-/** Outcome of the file half plus the trees an undo record needs. */
 interface FileRestoreResult {
   outcome: FileOutcome
   repoRoot: string
-  /** Work tree before the restore, present when anything was changed. */
   currentTree?: string
-  /** Work tree the restore left behind, present when anything was changed. */
   afterTree?: string
 }
 
-/** Snapshot the current tree, diff it against the target, and prepare the writes. */
 async function prepareTreeRestore(
   deps: RewindCommandDeps,
   repoRoot: string,
@@ -384,7 +343,6 @@ async function prepareTreeRestore(
   return { git, workspace, tree, currentTree, write, remove, skipped }
 }
 
-/** Write or delete the prepared paths, unless this is a dry run. */
 async function applyTreeRestore(plan: TreeRestorePlan, dryRun: boolean, signal: AbortSignal): Promise<FileOutcome> {
   if (!dryRun && (plan.write.length > 0 || plan.remove.length > 0)) {
     let failures: RestoreFailure[]
@@ -411,7 +369,6 @@ async function applyTreeRestore(plan: TreeRestorePlan, dryRun: boolean, signal: 
   }
 }
 
-/** Take the current tree, diff it against the checkpoint, and apply the file half. */
 async function applyFiles(
   deps: RewindCommandDeps,
   sessionId: string,
@@ -431,8 +388,6 @@ async function applyFiles(
   const outcome = await applyTreeRestore(plan, dryRun, signal)
   const changed = outcome.restored + outcome.deleted > 0
   if (!changed) return { outcome, repoRoot: checkpoint.repoRoot }
-  // Skipped gitlink paths were not written, so the checkpoint tree may not
-  // describe the work tree the restore left behind; snapshot it again.
   let afterTree = checkpoint.beforeTree
   if (!dryRun && plan.skipped.length > 0) {
     try {
@@ -444,7 +399,6 @@ async function applyFiles(
   return { outcome, repoRoot: checkpoint.repoRoot, currentTree: plan.currentTree, afterTree }
 }
 
-/** Estimate the shadowed span's heuristic token price, when a meter is mounted. */
 function spanTokens(meter: TokenMeterLike | undefined, session: Session, shadowed: readonly number[]): number | undefined {
   if (meter === undefined) return undefined
   try {
@@ -455,14 +409,12 @@ function spanTokens(meter: TokenMeterLike | undefined, session: Session, shadowe
   }
 }
 
-/** One compaction preview. */
 interface CompactionPreview {
   direction: 'before' | 'after'
   items: number
   tokens: number | undefined
 }
 
-/** Run one compaction mode after the shared guards. */
 async function applyCompaction(
   deps: RewindCommandDeps,
   invocation: CommandInvocation,
@@ -506,7 +458,6 @@ async function applyCompaction(
   })
 }
 
-/** Build the human or JSON result of one compaction. */
 function compactionResult(
   parsed: Extract<Parsed, { kind: 'apply' }>,
   preview: CompactionPreview & { summaryTokens?: number },
@@ -538,7 +489,6 @@ function compactionResult(
   }
 }
 
-/** Extract the text of one user message, or undefined when it has no text. */
 function userText(event: SessionEvent): string | undefined {
   if (event.type !== 'user/message') return undefined
   const message = event.data as {
@@ -553,14 +503,6 @@ function userText(event: SessionEvent): string | undefined {
   return text === '' ? undefined : text
 }
 
-/**
- * The user's original prompt for one turn, used to repopulate the composer
- * after a conversation rewind. Markers, compaction summaries, and agent
- * instructions are not prompts.
- * @param events - complete session log.
- * @param turn - host-assigned target turn.
- * @returns the prompt text, or undefined when the turn has none.
- */
 export function targetPrompt(events: readonly SessionEvent[], turn: number): string | undefined {
   const start = events.find(event => event.type === 'turn/start' && event.data.turn === turn)
   if (start === undefined) return undefined
@@ -579,7 +521,6 @@ export function targetPrompt(events: readonly SessionEvent[], turn: number): str
   return fallback
 }
 
-/** Build the human or JSON success result of a file/conversation rewind. */
 function successResult(
   parsed: Extract<Parsed, { kind: 'apply' }>,
   files: FileOutcome | undefined,
@@ -622,20 +563,11 @@ function successResult(
   return { kind: 'success', text: parts.length === 0 ? `${prefix}: nothing to change.` : `${prefix}: ${parts.join('; ')}.` }
 }
 
-/** The loop phase fields this plugin keeps in sync after a raw append. */
 interface AgentTurnPhase {
   lastTurn?: unknown
   turn?: unknown
 }
 
-/**
- * Move the live agent's turn cursor past a synthetic replay envelope.
- * The loop computes its next turn from this cursor rather than from the raw
- * log, so an unsynced envelope leaves the next real turn with the same number
- * and makes the stored log fail its reload check.
- * @param agent - live agent that owns the session.
- * @param turn - synthetic turn just appended.
- */
 function advanceReplayTurn(agent: CommandInvocation['agent'], turn: number): void {
   const phase = (agent as unknown as { phase?: AgentTurnPhase }).phase
   if (phase === undefined) return
@@ -643,7 +575,6 @@ function advanceReplayTurn(agent: CommandInvocation['agent'], turn: number): voi
   if (typeof phase.turn === 'number') phase.turn = Math.max(phase.turn, turn)
 }
 
-/** Apply one mode inside the already-owned maintenance phase. */
 async function applyLocked(
   deps: RewindCommandDeps,
   invocation: CommandInvocation,
@@ -672,9 +603,6 @@ async function applyLocked(
       }
     }
     if (compaction) return await applyCompaction(deps, invocation, parsed, events, signal)
-    // Validate the cut and rebuild the model prefix in this session. The
-    // rebuild also drops old rewind markers; a plain cut is used when the
-    // prefix is already clean.
     const replay: ReplayPlan | null = conversation
       ? planReplay(session, session.snapshotEvents(), parsed.turn, facts.startSeq)
       : null
@@ -734,7 +662,6 @@ async function applyLocked(
   }
 }
 
-/** Build the human or JSON result of one undo. */
 function undoResult(
   parsed: Extract<Parsed, { kind: 'undo' }>,
   record: UndoRecord,
@@ -772,7 +699,6 @@ function undoResult(
   return { kind: 'success', text: parts.length === 0 ? `${prefix}: nothing to change.` : `${prefix}: ${parts.join('; ')}.` }
 }
 
-/** Undo the last applied rewind inside the already-owned maintenance phase. */
 async function applyUndo(
   deps: RewindCommandDeps,
   invocation: CommandInvocation,
@@ -827,13 +753,6 @@ async function applyUndo(
   }
 }
 
-/**
- * Execute one `/rewind` invocation. Expected failures settle as error results;
- * an occupied agent is refused without cancelling the running turn.
- * @param deps - host dependencies.
- * @param invocation - command invocation from the registry.
- * @returns settled human or machine-readable result.
- */
 export async function runRewindCommand(deps: RewindCommandDeps, invocation: CommandInvocation): Promise<CommandResult> {
   const parsed = parse(invocation.rawInput)
   if (parsed.kind === 'help') return { kind: 'success', text: USAGE }

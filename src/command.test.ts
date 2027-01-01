@@ -1,4 +1,3 @@
-/** `/rewind` grammar, guards, and end-to-end file + conversation rewind tests. */
 import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
@@ -34,7 +33,6 @@ const config = {
   retentionDays: 30,
 }
 
-/** LLM stream yielding text and a terminal stop. */
 function fakeLlm(text = '## Summary\n- condensed'): LlmLike {
   return {
     stream: async function* () {
@@ -45,7 +43,6 @@ function fakeLlm(text = '## Summary\n- condensed'): LlmLike {
   }
 }
 
-/** Token meter over the session's current surface. */
 function fakeMeter(): TokenMeterLike {
   return {
     measure: session => ({
@@ -55,7 +52,6 @@ function fakeMeter(): TokenMeterLike {
   }
 }
 
-/** One appended user message event. */
 function userEvent(seq: number, time: number, text: string): unknown {
   return {
     type: 'user/message',
@@ -66,7 +62,6 @@ function userEvent(seq: number, time: number, text: string): unknown {
   }
 }
 
-/** Two completed turns. */
 function twoTurns(): unknown[] {
   return [
     { type: 'turn/start', seq: 0, time: T0, data: { turn: 1 } },
@@ -78,12 +73,10 @@ function twoTurns(): unknown[] {
   ]
 }
 
-/** Build one live session from synthetic events. */
 function makeSession(events: unknown[] = twoTurns(), header: SessionHeaderMeta = {}): Session {
   return makeTestSession('session-cmd', events, { cwd: '/work/demo', ...header })
 }
 
-/** Assert the live log still passes the reload-time relationship validator. */
 function assertReloadable(session: Session): void {
   const events = session.snapshotEvents().map(event => adoptSessionEvent(structuredClone(event)))
   assertReleasedV4Relationships({
@@ -93,7 +86,6 @@ function assertReloadable(session: Session): void {
   } as never, KNOWN_SESSION_EVENT_TYPES)
 }
 
-/** Fake command invocation bound to a session and agent state. */
 function makeInvocation(session: Session, rawInput: string, status: 'idle' | 'running' = 'idle') {
   let lastTurn = 0
   for (const event of session.snapshotEvents()) {
@@ -122,7 +114,6 @@ function makeInvocation(session: Session, rawInput: string, status: 'idle' | 'ru
   return { invocation, runMaintenance, phase }
 }
 
-/** Build command dependencies with fake store/workspace overrides. */
 function makeDeps(events: readonly SessionEvent[], overrides: {
   checkpoint?: Checkpoint | undefined
   checkpoints?: Checkpoint[]
@@ -563,8 +554,6 @@ describe('runRewindCommand', () => {
     expect(compacted.kind).toBe('success')
     const replayed = await runRewindCommand(deps(), makeInvocation(session, 'apply 2 --conversation').invocation)
     expect(replayed.kind).toBe('success')
-    // An empty cut replaces the compacted tail; the rebuilt prompt is an
-    // append-surface copy the native Chat can render.
     expect(session.surface.nodes).toHaveLength(2)
     const messages = session.deriveMessages()
     expect(messages.map(message => message.role)).toEqual(['user'])
@@ -809,8 +798,6 @@ describe('runRewindCommand', () => {
     expect((await runRewindCommand(deps(), makeInvocation(session, 'apply 3 --compact-before').invocation)).kind).toBe('success')
     const rewound = makeInvocation(session, 'apply 2 --conversation')
     expect((await runRewindCommand(deps(), rewound.invocation)).kind).toBe('success')
-    // The loop's in-memory cursor must pass the internal turn, so the next
-    // real turn opens at 5 and the stored log stays reloadable.
     expect(rewound.phase.lastTurn).toBe(4)
     session.append([
       ['turn/start', { turn: 5 }],
@@ -821,7 +808,6 @@ describe('runRewindCommand', () => {
     expect(JSON.stringify(messages[2]!.content)).toContain('tool ok')
     expect(JSON.stringify(messages[1]!.content)).toContain('demo')
     assertReloadable(session)
-    // The copies live inside one tagged internal turn, with their call pairing.
     const synthetic = session.snapshotEvents()
       .filter(event => event.type === 'turn/start' && (event.data as { rewindReplay?: boolean }).rewindReplay === true).at(-1)!
     expect(synthetic.data).toMatchObject({ turn: 4, rewindReplay: true })
@@ -829,7 +815,6 @@ describe('runRewindCommand', () => {
       .filter(event => event.type === 'tool/call' && event.data.turn === 4)
       .map(event => event.data))
       .toEqual([{ turn: 4, step: 1, callId: 'call-1', name: 'demo', arguments: '{}' }])
-    // The picker never offers the internal turn.
     const listed = await runRewindCommand(makeDeps(session.snapshotEvents()), makeInvocation(session, 'list --json').invocation)
     const rows = JSON.parse(listed.kind === 'success' ? listed.text ?? '{}' : '{}') as { turns: { turn: number }[] }
     expect(rows.turns.map(row => row.turn)).not.toContain(4)

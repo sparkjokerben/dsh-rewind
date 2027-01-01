@@ -5,12 +5,9 @@ window.__ModuleLoader__.load({
     const h = React.createElement
     const NS = 'rewind'
     const TURNS = 'turnOutline'
-    /** Plugin that owns the shared history service this half cannot run without. */
     const REQUIRED_PLUGIN = '@gooftoken/dsh-gooftoken-ui'
-    /** Bounded wait for a late-activating provider before the reminder appears. */
     const DEPENDENCY_RETRY_MS = 300
     const DEPENDENCY_RETRIES = 10
-    /** Keep watching an established provider so a runtime disable is reported too. */
     const REMOVAL_POLL_MS = 1000
 
     const zh = {
@@ -141,7 +138,6 @@ window.__ModuleLoader__.load({
       missingCommand: 'dsh plugin add {plugin}',
     }
 
-    /** Shallow observable store for the overlay. */
     function createStore() {
       let state = { open: false, sessionId: null }
       const listeners = new Set()
@@ -160,10 +156,8 @@ window.__ModuleLoader__.load({
       }
     }
 
-    /** Single shared claim so the two history plugins never stack identical reminders. */
     const NOTICE_CLAIM = '__gooftokenMissingUiNotice'
 
-    /** Observable status of the dependency probe: waiting, ready, or missing. */
     function createStatusStore() {
       let status = 'waiting'
       const listeners = new Set()
@@ -189,7 +183,6 @@ window.__ModuleLoader__.load({
 .gw-missing-command{align-self:flex-start;padding:2px 8px;border-radius:6px;background:var(--dsw-alias-bg-layer-2,rgba(0,0,0,.05));font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;user-select:text}
 `
 
-    /** Reminder that names the plugin this half cannot run without. */
     function MissingDependencyNotice(props) {
       const status = React.useSyncExternalStore(props.status.subscribe, props.status.getSnapshot)
       if (status !== 'missing' || !claimMissingNotice('rewind')) return null
@@ -202,19 +195,12 @@ window.__ModuleLoader__.load({
           h('code', { className: 'gw-missing-command' }, format(t('missingCommand'), { plugin: REQUIRED_PLUGIN }))))
     }
 
-    /** Claim the reminder; whichever history plugin shows it first owns it. */
     function claimMissingNotice(owner) {
       if (typeof window === 'undefined') return true
       if (window[NOTICE_CLAIM] === undefined) window[NOTICE_CLAIM] = owner
       return window[NOTICE_CLAIM] === owner
     }
 
-    /**
-     * Watch the shared service: explain its absence, and keep watching so a
-     * provider disabled at runtime is reported too.
-     * @param ctx - browser root context.
-     * @param status - observable status store.
-     */
     function watchDependency(ctx, status) {
       let timer = null
       let misses = 0
@@ -248,7 +234,6 @@ window.__ModuleLoader__.load({
       }, 'rewind: gooftoken-ui watch')
     }
 
-    /** Human-prompt turns of one turn-outline value, oldest first. */
     function normalizeTurns(outline) {
       if (!Array.isArray(outline)) return []
       return outline
@@ -257,7 +242,6 @@ window.__ModuleLoader__.load({
         .map(entry => ({ turn: entry.turn, seq: entry.seq, prompt: entry.prompt }))
     }
 
-    /** Turns opened by this plugin for an internal replay or undo. */
     function internalTurnNumbers(entries) {
       const turns = new Set()
       for (const entry of entries || []) {
@@ -268,7 +252,6 @@ window.__ModuleLoader__.load({
       return turns
     }
 
-    /** Seq of the internal turn opened immediately before a replay head. */
     function replayEnvelopeStart(entries, headSeq) {
       const list = entries || []
       const index = list.findIndex(entry => entry && entry.event && entry.event.seq === headSeq)
@@ -280,21 +263,13 @@ window.__ModuleLoader__.load({
       return turn.seq
     }
 
-    /** Modes the segmented bar can offer, in display order. */
     const FILE_MODES = ['files+conversation', 'files']
     const ALL_MODES = ['files+conversation', 'conversation', 'files', 'compact-after', 'compact-before']
 
-    /** Whether one mode condenses context instead of restoring it. */
     function isCompactMode(mode) {
       return mode === 'compact-before' || mode === 'compact-after'
     }
 
-    /**
-     * Modes offered for one turn. File modes need restorable changes; the
-     * "compact before" mode needs an earlier turn still on the model surface.
-     * A compacted turn is off the surface: files restore in place, while a
-     * conversation rewind replays the pre-compaction prefix in this session.
-     */
     function availableModes(fileState, oldest, compacted) {
       const candidates = compacted === true
         ? ['files+conversation', 'conversation', 'files']
@@ -308,14 +283,12 @@ window.__ModuleLoader__.load({
       })
     }
 
-    /** Whether one turn is the oldest turn still on the model surface. */
     function oldestSurfaceTurn(turns, compacted, turn) {
       if (!Array.isArray(turns) || typeof turn !== 'number') return false
       const surface = turns.filter(row => !compacted.has(row.turn))
       return surface.length > 0 && surface[0].turn === turn
     }
 
-    /** Command line the modal submits for one selection. */
     function commandLine(turn, mode) {
       const flag = mode === 'conversation' ? '--conversation'
         : mode === 'files' ? '--files'
@@ -325,12 +298,10 @@ window.__ModuleLoader__.load({
       return '/rewind apply ' + String(turn) + ' ' + flag
     }
 
-    /** Whether the primary button may run. */
     function canApply(state) {
       return Boolean(state) && typeof state.turn === 'number' && !state.busy && typeof state.mode === 'string'
     }
 
-    /** Interpret one Remote command execution for the modal. */
     function interpretExecution(execution) {
       if (!execution || !execution.result) return { ok: false, message: null }
       const result = execution.result
@@ -340,12 +311,10 @@ window.__ModuleLoader__.load({
 
     const DOUBLE_ESCAPE_MS = 500
 
-    /** Whether a second Escape arrived inside the double-press window. */
     function isDoubleEscape(lastAt, now) {
       return lastAt > 0 && now >= lastAt && now - lastAt <= DOUBLE_ESCAPE_MS
     }
 
-    /** Interpolate one `{name}` placeholder for the rare message that needs it. */
     function format(text, values) {
       return String(text).replace(/\{([a-zA-Z]+)\}/g, (match, key) => {
         const value = values[key]
@@ -353,12 +322,10 @@ window.__ModuleLoader__.load({
       })
     }
 
-    /** Whether one flag is present in a whitespace-separated argument list. */
     function hasFlag(args, flag) {
       return new RegExp('(?:^|\\s)' + flag + '(?:\\s|$)').test(args)
     }
 
-    /** One settled `/rewind apply` (success or error) that was not a dry run. */
     function applyCommandInfo(run, done) {
       if (!run || run.type !== 'command/run' || !run.data || run.data.name !== 'rewind') return null
       const args = typeof run.data.args === 'string' ? run.data.args.trim() : ''
@@ -382,7 +349,6 @@ window.__ModuleLoader__.load({
       }
     }
 
-    /** One settled `/rewind undo` (success or error) that was not a dry run. */
     function undoCommandInfo(run, done) {
       if (!run || run.type !== 'command/run' || !run.data || run.data.name !== 'rewind') return null
       const args = typeof run.data.args === 'string' ? run.data.args.trim() : ''
@@ -422,17 +388,14 @@ window.__ModuleLoader__.load({
       return { runs, dones, markers }
     }
 
-    /** Refused undo records, keyed by session, turn and timestamp. */
     const undoRefusals = new Map()
 
-    /** One refusal key for the undo record the list reported. */
     function undoRefusalKey(sessionId, undo) {
       return undo === undefined || undo === null
         ? ''
         : String(sessionId) + ':' + String(undo.turn) + ':' + String(undo.at)
     }
 
-    /** Localize the concrete host refusal, keeping unknown details verbatim. */
     function undoErrorText(t, text) {
       const value = typeof text === 'string' ? text : ''
       if (/work tree changed after the last rewind/i.test(value)) return t('undoStaleFiles')
@@ -443,14 +406,6 @@ window.__ModuleLoader__.load({
       return value
     }
 
-    /**
-     * Toast spec for one completed rewind command: the shared UI library owns
-     * the markup, timing and placement, so only final localized text is built
-     * here.
-     * @param rewind - one completed command record.
-     * @param t - the rewind dictionary.
-     * @param format - placeholder interpolation for the dictionary.
-     */
     function noticeOf(rewind, t, format) {
       if (!rewind.ok) {
         const body = typeof rewind.text === 'string' && rewind.text !== '' ? rewind.text : t('failedGeneric')
@@ -483,27 +438,16 @@ window.__ModuleLoader__.load({
       }
     }
 
-    /**
-     * Whether a completed command left a rewind the toast action can reverse.
-     * A compaction or an undo itself is not offered again.
-     */
     function shouldOfferUndo(rewind) {
       return Boolean(rewind) && rewind.ok === true && rewind.kind !== 'undo'
         && rewind.changed !== false && !isCompactMode(rewind.mode)
     }
 
-    /**
-     * Attach the optional undo action to a notice that can be reversed.
-     * @param notice - the completed-command toast spec.
-     * @param rewind - the completed command record.
-     * @param undoAction - `{ label, onClick }` built by the caller.
-     */
     function withUndoAction(notice, rewind, undoAction) {
       if (!shouldOfferUndo(rewind) || undoAction === undefined) return notice
       return { ...notice, actions: [undoAction] }
     }
 
-    /** Whether a rewind result actually changed files or the conversation. */
     function applyChanged(text) {
       let payload
       try { payload = typeof text === 'string' && text !== '' ? JSON.parse(text) : undefined } catch { payload = undefined }
@@ -519,7 +463,6 @@ window.__ModuleLoader__.load({
       return restored || rewound
     }
 
-    /** Settled apply invocations still in the loaded window, for toasts. */
     function completedRewinds(entries) {
       const { runs, dones, markers } = commandMaps(entries)
       const summaries = (entries || []).filter(entry => entry && entry.event && entry.event.type === 'compaction/summary')
@@ -572,12 +515,6 @@ window.__ModuleLoader__.load({
       return result
     }
 
-    /**
-     * Command rows to hide: every settled `apply`/`undo` (dry runs and
-     * compactions included) plus internal JSON list calls. Results and raw
-     * JSON never belong in the transcript; compaction pastes its own summary
-     * marker and failures show a toast.
-     */
     function commandRanges(entries) {
       const list = entries || []
       const runs = new Map()
@@ -596,10 +533,6 @@ window.__ModuleLoader__.load({
         const hidden = /^(?:apply|undo)(?:\s|$)/.test(args)
           || (/^list(?:\s|$)/.test(args) && hasFlag(args, '--json'))
         if (!hidden) continue
-        // The rewind output (replay copies, the restored checkpoint, or the
-        // undo copies) sits between the command run and done; the command span
-        // must not hide it. Stop before the output head and resume at the
-        // envelope's close so only the command chrome and the done row hide.
         const marker = (entries || []).find(entry => {
           const event = entry && entry.event
           if (!event || event.seq <= run.seq || event.seq >= done.seq) return false
@@ -613,9 +546,6 @@ window.__ModuleLoader__.load({
         if (marker !== undefined) {
           ranges.push({ start: run.seq, end: marker.event.seq - 1, kind: 'command' })
           const envelopeTurn = marker.event.data && marker.event.data.turn
-          // The envelope may hold one step per copied source turn; only its
-          // final close (last step/end plus turn/end and the done row) may
-          // hide, never the copies or the intermediate steps.
           let turnClose
           let stepClose
           for (const entry of entries || []) {
@@ -627,9 +557,6 @@ window.__ModuleLoader__.load({
           }
           const close = turnClose === undefined ? stepClose : stepClose ?? turnClose
           const limit = close === undefined ? done.seq : close.seq
-          // Hide intermediate step boundaries too: they belong to the internal
-          // envelope, not to the restored conversation, and leaving them loose
-          // renders an empty turn-process row in the default transcript.
           for (let index = 0; index + 1 < (entries || []).length; index += 1) {
             const event = entries[index] && entries[index].event
             const next = entries[index + 1] && entries[index + 1].event
@@ -647,11 +574,6 @@ window.__ModuleLoader__.load({
       return ranges
     }
 
-    /**
-     * Every rewind marker still loaded: the turn, its log position, and the
-     * target turn start when recorded. Replacement markers came from a normal
-     * rewind; append markers came from a pre-compaction replay.
-     */
     function rewindMarkers(entries) {
       const markers = []
       for (const entry of entries || []) {
@@ -670,15 +592,10 @@ window.__ModuleLoader__.load({
           markers.pop()
           continue
         }
-        if (source.kind === 'rewind-replay' && event.type === 'user/message') {
-          // The first rebuilt message replaced (or appended after) the tail.
-        } else if (source.kind === 'rewind-cut' && event.type === 'developer/message') {
-          // The fallback cut node.
-        } else if (source.kind === 'rewind-checkpoint' && event.type === 'user/message') {
-          // A normal in-place rewind marker.
-        } else {
-          continue
-        }
+        const accepted = (source.kind === 'rewind-replay' && event.type === 'user/message')
+          || (source.kind === 'rewind-cut' && event.type === 'developer/message')
+          || (source.kind === 'rewind-checkpoint' && event.type === 'user/message')
+        if (!accepted) continue
         const turn = Number(source.turn)
         if (!Number.isSafeInteger(turn) || turn < 0) continue
         const cut = Number(source.cut)
@@ -691,13 +608,11 @@ window.__ModuleLoader__.load({
       return markers
     }
 
-    /** Whether an earlier rewind already hid this turn's start. */
     function hiddenByRewind(turn, seq, markers) {
       if (!markers || markers.length === 0 || typeof turn !== 'number' || typeof seq !== 'number') return false
       return markers.some(marker => turn >= marker.turn && seq < marker.seq)
     }
 
-    /** Surface ranges a user rewind hid, extended to each hidden turn's log bounds. */
     function markerRanges(entries) {
       const list = entries || []
       const turnStarts = []
@@ -723,7 +638,6 @@ window.__ModuleLoader__.load({
           : event.data.message && event.data.message.source
         if (!source) continue
         if (source.kind === 'rewind-undo') {
-          // Undo unhides the tail its rewind shadowed and hides the rewind output.
           const canceled = stack.pop()
           if (canceled === undefined) continue
           const position = ranges.lastIndexOf(canceled.range)
@@ -733,8 +647,6 @@ window.__ModuleLoader__.load({
           continue
         }
         if (source.kind === 'rewind-replay' && event.type === 'user/message') {
-          // The first rebuilt message replaced (or appended after) the old
-          // tail; the appended copies are hidden by their message ids.
           const target = Number(source.turn)
           const start = Number(source.cut)
           if (!Number.isSafeInteger(target) || target < 0
@@ -745,7 +657,6 @@ window.__ModuleLoader__.load({
           continue
         }
         if (source.kind === 'rewind-cut' && event.type === 'developer/message') {
-          // The fallback cut node; copies after it are hidden by message id.
           const target = Number(source.turn)
           const start = Number(source.cut)
           if (!Number.isSafeInteger(target) || target < 0
@@ -771,11 +682,6 @@ window.__ModuleLoader__.load({
           if (opEnd > end) end = opEnd
         }
         if (!Number.isSafeInteger(start) || start < 0 || !Number.isSafeInteger(end) || end < start) continue
-        // Turn-level nodes (process control, footer) start at turn/start, which
-        // sits just before the first shadowed surface node; their closing
-        // updates land on the turn's turn/end, just after the last one. The
-        // target turn's start may be outside the loaded window, so cover every
-        // still-loaded start of a hidden turn, not just the target's.
         for (const turnStart of turnStarts) {
           if (turnStart.turn >= target && turnStart.seq < event.seq && turnStart.seq < start) start = turnStart.seq
         }
@@ -788,13 +694,6 @@ window.__ModuleLoader__.load({
       return ranges
     }
 
-    /**
-     * Plugin-owned compactions still loaded: the checkpoint, its summary
-     * facts, and the turn whose start marks the real compaction point.
-     * A `/rewind apply <turn> --compact-*` run owns the first summary written
-     * between its run and done events, so native compactions keep their own
-     * placement.
-     */
     function compactionRecords(entries) {
       const list = entries || []
       const runs = new Map()
@@ -854,12 +753,6 @@ window.__ModuleLoader__.load({
       return records
     }
 
-    /**
-     * Log ranges the transcript hides. A rewind hides its old tail; a
-     * "compact after" hides the summarized tail too, so the visible
-     * conversation ends where the model context now ends. "Compact before"
-     * keeps the summarized history above the native marker, as DSH does.
-     */
     function rewindRanges(entries) {
       const ranges = [...commandRanges(entries), ...markerRanges(entries)]
       for (const record of compactionRecords(entries)) {
@@ -869,7 +762,6 @@ window.__ModuleLoader__.load({
       return ranges
     }
 
-    /** The producer source of one user or developer surface message. */
     function markerSource(event) {
       if (!event || !event.data) return undefined
       return event.type === 'developer/message'
@@ -877,7 +769,6 @@ window.__ModuleLoader__.load({
         : event.data.source
     }
 
-    /** Whether one event is a message copied into the surface by a replay. */
     function isReplayCopy(event) {
       if (!event || !event.data) return false
       const id = event.type === 'user/message'
@@ -886,7 +777,6 @@ window.__ModuleLoader__.load({
       return typeof id === 'string' && id.startsWith('rewind-replay-')
     }
 
-    /** Original log seq a replayed message copy was cloned from. */
     function replayOriginOf(event) {
       if (!event || !event.data) return undefined
       const id = event.type === 'user/message'
@@ -932,7 +822,6 @@ window.__ModuleLoader__.load({
 .gtr-primary:hover:not(:disabled){background:var(--dsw-alias-button-primary-fill,#1f6feb);filter:brightness(1.06)}
 `
 
-    /** Parse the JSON turn list returned by the internal list call. */
     function parseTurnList(result) {
       if (!result || result.ok !== true || result.value === undefined) return null
       const execution = result.value
@@ -950,7 +839,6 @@ window.__ModuleLoader__.load({
       }
     }
 
-    /** Locale key of one mode label. */
     function modeCopyKey(mode) {
       return mode === 'files+conversation' ? 'both'
         : mode === 'conversation' ? 'conversation'
@@ -959,7 +847,6 @@ window.__ModuleLoader__.load({
               : 'compactAfter'
     }
 
-    /** One rewind picker rendered inside the shell overlay. */
     function RewindModal(props) {
       const modal = React.useSyncExternalStore(props.store.subscribe, props.store.getSnapshot)
       const t = props.t
@@ -1008,10 +895,6 @@ window.__ModuleLoader__.load({
         }
       }, [modal.open, modal.sessionId])
 
-      // One internal list call supplies authoritative file-change state and
-      // compaction flags. It drops turns an earlier rewind hid; compacted
-      // turns stay listed because their files can still be restored. Its
-      // command row is suppressed in the transcript.
       React.useEffect(() => {
         if (!modal.open) return undefined
         let active = true
@@ -1090,9 +973,6 @@ window.__ModuleLoader__.load({
       }, [modal.open, turn])
 
       const close = () => {
-        // A pending request keeps running in the background; its command row
-        // in the transcript reports the outcome. Never abort a file restore
-        // halfway just because the picker was dismissed.
         props.store.close()
       }
 
@@ -1365,12 +1245,6 @@ window.__ModuleLoader__.load({
         }, busy ? t(compact ? 'compacting' : 'applying') : t(compact ? 'compact' : 'apply')))))
     }
 
-    /**
-     * Semantic history effects of one loaded window. gooftokenUi.history adapts
-     * these to native claims: it owns event-type rules, mirror arbitration,
-     * compaction cards and the turn rail.
-     * @param entries - loaded Session entries in ascending log order.
-     */
     function rewindEffects(entries) {
       const hideRanges = rewindRanges(entries).map(range => ({
         start: range.start,
@@ -1393,7 +1267,6 @@ window.__ModuleLoader__.load({
       return { hideRanges, mirrors, markers }
     }
 
-    /** Stable signature of one window's effects, so redundant submits are skipped. */
     function effectsSignatureOf(effects) {
       return [
         effects.hideRanges.map(range => String(range.start) + ':' + String(range.end) + (range.surface ? ':surface' : ':log')).join(','),
@@ -1402,26 +1275,17 @@ window.__ModuleLoader__.load({
       ].join('|')
     }
 
-    /** Service dependencies of the browser half; gooftokenUi is resolved after boot. */
     const inject = ['slots', 'commandUi', 'remote', 'remote.commands', 'sessions', 'uiConversation', 'conversation', 'locale']
 
-    /**
-     * Register the dictionary, then the feature once the shared history service
-     * exists; without it, explain the gap instead of staying silently inert.
-     * @param ctx - browser root context.
-     */
     function apply(ctx) {
       const store = createStore()
       ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'rewind: dictionaries')
       const t = ctx.locale.bind(NS)
       const status = createStatusStore()
-      // Inspectable from the page console: undefined means this build is stale.
       if (typeof window !== 'undefined') {
         const watches = window.__gooftokenUiWatch ??= {}
         watches.rewind = status
       }
-      // A child fiber owns everything that needs the service, so a provider
-      // removed at runtime unloads the feature and a restored one reloads it.
       ctx.inject(['gooftokenUi'], (scope) => {
         status.set('ready')
         registerFeature(scope, scope.get('gooftokenUi'), store, t)
@@ -1435,7 +1299,6 @@ window.__ModuleLoader__.load({
       watchDependency(ctx, status)
     }
 
-    /** Register the `/rewind` decoration, the transcript listener, and the modal. */
     function registerFeature(ctx, ui, store, t) {
       ctx.effect(() => ctx.commandUi.decorate({
         name: 'rewind',
@@ -1468,11 +1331,6 @@ window.__ModuleLoader__.load({
 
       const execute = (sessionId, line, signal) => ctx.remote.commands.execute(sessionId, line, [], signal)
 
-      /**
-       * Reverse the rewind offered by a toast action. A handler that actually
-       * runs logs its own `command/done`, so the undo toast appears through the
-       * window listener; only a dispatch failure is reported here.
-       */
       const undoFromToast = (sessionId) => {
         const controller = new AbortController()
         const fail = (message) => {
@@ -1494,7 +1352,6 @@ window.__ModuleLoader__.load({
         })
       }
 
-      /** Put the target turn's original prompt back into the composer. */
       const restorePrompt = (sessionId, prompt) => {
         if (typeof prompt !== 'string' || prompt === '') return
         const binding = ctx.sessions.binding(sessionId)
@@ -1541,17 +1398,12 @@ window.__ModuleLoader__.load({
         ctx.effect(() => () => document.removeEventListener('keydown', onDoubleEscape, true), 'rewind: double escape')
       }
 
-      // The host already truncated the model surface. To truncate the visible
-      // transcript too, submit the semantic effects of every loaded window
-      // (hidden spans, replay copies, plugin compaction markers) and let the
-      // shared gooftokenUi.history service own the native claims and rail.
       const submitted = new Set()
       const notifiedCommands = new Set()
       const tracked = new Map()
       let listDispose = null
       let disposed = false
 
-      /** Replace this Session's effects; undefined clears them. */
       const submitEffects = (sessionId, effects) => {
         if (effects === undefined) {
           if (!submitted.delete(sessionId)) return
@@ -1641,8 +1493,6 @@ window.__ModuleLoader__.load({
       ctx.effect(() => () => {
         disposed = true
         if (retryTimer !== null) clearTimeout(retryTimer)
-        // The provider may already be gone when this fiber unloads; there is
-        // no claim to clear in that case.
         if (ctx.get('gooftokenUi') !== undefined) {
           for (const sessionId of [...submitted]) submitEffects(sessionId, undefined)
         }

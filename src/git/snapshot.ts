@@ -1,8 +1,3 @@
-/**
- * Git working-tree snapshots through a private object store: capture a tree,
- * diff two trees, and restore selected paths without touching the repository's
- * own index, objects, refs, or work-tree history.
- */
 import { copyFile, lstat, mkdir, mkdtemp, rm, unlink } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { isInside } from '../paths.js'
@@ -10,37 +5,22 @@ import type { ChangedPath } from '../types.js'
 import { assertGit, type Git } from './runner.js'
 import type { GitWorkspace } from './workspace.js'
 
-/** Paths per `checkout-index --stdin` invocation; keeps argv and stdin bounded. */
 const RESTORE_CHUNK = 200
 
-/** A path one restore could not apply. */
 export interface RestoreFailure {
-  /** Slash-separated repository-relative path. */
   path: string
-  /** Why the path could not be restored. */
   reason: string
 }
 
-/** Whether a filesystem error names a missing path. */
 function isMissing(error: unknown): boolean {
   return typeof error === 'object' && error !== null && (error as { code?: unknown }).code === 'ENOENT'
 }
 
-/**
- * Write the complete work tree, including untracked and modified files but not
- * ignored ones, as a tree object through a private index seeded from the
- * repository's index. New blobs and the tree land in the private object store.
- * @param git - command runner.
- * @param workspace - addressed repository with its private object store.
- * @param signal - cancellation.
- * @returns the tree object id.
- */
 export async function snapshotTree(git: Git, workspace: GitWorkspace, signal: AbortSignal): Promise<string> {
   await mkdir(workspace.scratch, { recursive: true, mode: 0o700 })
   const scratch = await mkdtemp(join(workspace.scratch, 'index-'))
   try {
     const index = join(scratch, 'index')
-    // A repository without an index yet (fresh `git init`) starts from scratch.
     await copyFile(join(workspace.gitDir, 'index'), index).catch((error: unknown) => {
       if (!isMissing(error)) throw error
     })
@@ -48,8 +28,6 @@ export async function snapshotTree(git: Git, workspace: GitWorkspace, signal: Ab
     const pathspec = workspace.excludes.length === 0
       ? []
       : ['--', '.', ...workspace.excludes.map(path => `:(exclude)${path}`)]
-    // `--ignore-errors` skips unreadable files and reports them through exit
-    // code 1; the index is still complete enough to snapshot.
     const added = await git.run(['add', '--all', '--ignore-errors', ...pathspec], {
       cwd: workspace.root, env, signal,
     })
@@ -63,16 +41,6 @@ export async function snapshotTree(git: Git, workspace: GitWorkspace, signal: Ab
   }
 }
 
-/**
- * List the work-tree paths that differ between two snapshot trees without
- * rename detection, so both ends of a rename appear as a deletion and an add.
- * @param git - command runner.
- * @param workspace - addressed repository.
- * @param before - checkpoint tree id.
- * @param after - current tree id.
- * @param signal - cancellation.
- * @returns changed paths relative to the repository root.
- */
 export async function changedPaths(
   git: Git,
   workspace: GitWorkspace,
@@ -100,16 +68,6 @@ export async function changedPaths(
   return changes
 }
 
-/**
- * Work-tree paths one snapshot tree records as gitlinks (nested repositories
- * and submodules), whose contents snapshots never descend into.
- * @param git - command runner.
- * @param workspace - addressed repository.
- * @param tree - snapshot tree id.
- * @param maxBytes - stdout cap for the tree listing.
- * @param signal - cancellation.
- * @returns repo-relative gitlink paths.
- */
 export async function gitlinkPaths(
   git: Git,
   workspace: GitWorkspace,
@@ -130,16 +88,6 @@ export async function gitlinkPaths(
   return links
 }
 
-/**
- * Materialize selected paths from one snapshot tree into the work tree. File
- * modes, executable bits, and symbolic links follow the tree.
- * @param git - command runner.
- * @param workspace - addressed repository.
- * @param tree - tree whose entries are written.
- * @param paths - repo-relative paths to write.
- * @param signal - cancellation.
- * @returns per-path failures; an empty array means every path was written.
- */
 export async function restoreTreePaths(
   git: Git,
   workspace: GitWorkspace,
@@ -177,12 +125,6 @@ export async function restoreTreePaths(
   }
 }
 
-/**
- * Remove work-tree paths that the checkpoint tree does not hold.
- * @param root - repository top-level directory.
- * @param paths - repo-relative paths to remove.
- * @returns per-path failures; a missing path is not a failure.
- */
 export async function removeWorktreePaths(root: string, paths: readonly string[]): Promise<RestoreFailure[]> {
   const failures: RestoreFailure[] = []
   for (const path of paths) {

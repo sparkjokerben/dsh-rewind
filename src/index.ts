@@ -1,8 +1,3 @@
-/**
- * rewind: per-turn Git working-tree checkpoints and in-place conversation
- * rewind for one session.
- * @module @gooftoken/dsh-rewind
- */
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-commands'
@@ -22,13 +17,10 @@ import type { LoggerLike } from './types.js'
 
 export { Config } from './config.js'
 
-/** Stable Loader identity. */
 export const name = 'rewind'
 
-/** Services the plugin composes with. */
 export const inject = ['commands', 'sessionQuery', 'workingDirectory', 'subprocess']
 
-/** Reject invalid numeric bounds loudly at activation. */
 function validate(config: ConfigShape): void {
   for (const [field, value] of [
     ['timeoutMs', config.timeoutMs],
@@ -43,11 +35,6 @@ function validate(config: ConfigShape): void {
   if (config.storageDir.trim() === '') throw new Error('rewind requires a non-empty storageDir')
 }
 
-/**
- * Register `/rewind`, the checkpoint recorder, and the Git runtime.
- * @param ctx - plugin context with commands, session query, working directory, and subprocess.
- * @param config - plugin configuration; defaults apply when omitted.
- */
 export function apply(ctx: Context, config: ConfigShape = DEFAULT_CONFIG): void {
   if (!(config?.enabled ?? DEFAULT_CONFIG.enabled)) return
   validate(config)

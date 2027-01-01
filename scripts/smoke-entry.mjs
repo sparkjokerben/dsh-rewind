@@ -1,8 +1,4 @@
 #!/usr/bin/env node
-/**
- * Smoke-check the built Host entry, the shipped client bundle, and the locales.
- * client.js runs inside the Web host's __ModuleLoader__, so it is checked structurally.
- */
 import { readFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'

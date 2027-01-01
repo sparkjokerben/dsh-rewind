@@ -1,4 +1,3 @@
-/** Checkpoint index persistence and retention tests. */
 import { mkdir, readdir, utimes, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
@@ -9,7 +8,6 @@ import type { Checkpoint, UndoRecord } from './types.js'
 
 const logger = { info: vi.fn(), warn: vi.fn() }
 
-/** One undo record covering both halves. */
 function undoRecord(): UndoRecord {
   return {
     turn: 2,
@@ -19,7 +17,6 @@ function undoRecord(): UndoRecord {
   }
 }
 
-/** One complete checkpoint for a session. */
 function checkpoint(turn: number): Checkpoint {
   return {
     turn,

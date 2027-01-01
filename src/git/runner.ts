@@ -1,49 +1,32 @@
-/** Run git through the Host subprocess capability with a scrubbed environment. */
 import type { SubprocessRuntime } from '@deepseek-ai/dsh-subprocess'
 
-/** Settled git command facts; a nonzero exit is a result, not an exception. */
 export interface GitResult {
-  /** Process exit code, or null when terminated by a signal. */
   exitCode: number | null
-  /** Collected stdout text. */
   stdout: string
-  /** Collected stderr tail. */
   stderr: string
-  /** True when stdout exceeded the per-command cap. */
   truncated: boolean
 }
 
-/** Facts one git invocation runs under. */
 export interface GitOptions {
-  /** Working directory of the command. */
   cwd: string
-  /** Extra environment on top of the scrubbed baseline. */
   env?: Readonly<Record<string, string>>
-  /** Bytes written to stdin, when the command reads it. */
   stdin?: string
-  /** Per-command stdout cap replacing the runner default. */
   maxBytes?: number
-  /** Caller cancellation. */
   signal: AbortSignal
 }
 
-/** The narrow git face the snapshot store depends on; tests provide a Node adapter. */
 export interface Git {
   run(args: readonly string[], options: GitOptions): Promise<GitResult>
 }
 
-/** Reject a failed command with its stderr. */
 export function assertGit(result: GitResult, what: string): GitResult {
   if (result.exitCode !== 0) throw new Error(`${what} failed: ${result.stderr.trim()}`)
   return result
 }
 
-/** Milliseconds a terminated git child gets to exit. */
 const TERMINATE_GRACE_MS = 2_000
-/** Retained stderr tail for diagnostics. */
 const STDERR_TAIL_BYTES = 16 * 1024
 
-/** Resolve the git executable once; the macOS developer-tools stub counts as absent. */
 export async function resolveGit(subprocess: SubprocessRuntime, signal: AbortSignal): Promise<string | null> {
   let executable: string
   try {
@@ -60,7 +43,6 @@ export async function resolveGit(subprocess: SubprocessRuntime, signal: AbortSig
   return outcome.exitCode === 0 ? executable : null
 }
 
-/** Git runner over the Host subprocess capability. */
 export class SubprocessGit implements Git {
   constructor(
     private readonly subprocess: SubprocessRuntime,
@@ -81,8 +63,6 @@ export class SubprocessGit implements Git {
       },
       graceMs: TERMINATE_GRACE_MS,
       signal,
-      // Credential scrubbing removes ambient GIT_CONFIG_KEY_n entries; an
-      // empty indexed config keeps user/global config out of every command.
       env: { GIT_CONFIG_COUNT: '0', GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0', LC_ALL: 'C', ...options.env },
     })
     const outcome = await handle.done

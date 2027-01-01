@@ -1,4 +1,3 @@
-/** Turn-start snapshot queue, settle, and failure tests with a fake store and Git face. */
 import { describe, expect, it, vi } from 'vitest'
 import type { Session, SessionEvent } from '@deepseek-ai/dsh-session'
 import type { Git } from './git/runner.js'
@@ -8,7 +7,6 @@ import type { Checkpoint } from './types.js'
 
 const logger = { info: vi.fn(), warn: vi.fn() }
 
-/** Minimal session shape the recorder reads. */
 function makeSession(id: string, header: Record<string, unknown> = {}): Session {
   return {
     id,
@@ -16,15 +14,12 @@ function makeSession(id: string, header: Record<string, unknown> = {}): Session 
   } as unknown as Session
 }
 
-/** One turn/start event. */
 function turnStart(turn: number): SessionEvent {
   return { type: 'turn/start', data: { turn }, seq: turn, time: 1_800_000_000_000 + turn } as unknown as SessionEvent
 }
 
-/** Fake Git face; the recorder's injected snapshot never runs a command. */
 const git: Git = { run: async () => ({ exitCode: 0, stdout: '', stderr: '', truncated: false }) }
 
-/** Workspace returned by the fake resolver. */
 const workspace: GitWorkspace = {
   root: '/work/demo',
   gitDir: '/work/demo/.git',
@@ -33,7 +28,6 @@ const workspace: GitWorkspace = {
   excludes: [],
 }
 
-/** Capture saved checkpoints. */
 function makeStore() {
   const saved: Checkpoint[] = []
   return {
@@ -42,7 +36,6 @@ function makeStore() {
   }
 }
 
-/** Build one recorder with the given overrides. */
 function makeRecorder(options: {
   store: ReturnType<typeof makeStore>
   snapshot?: () => Promise<string>

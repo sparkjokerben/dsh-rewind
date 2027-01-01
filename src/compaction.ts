@@ -1,10 +1,3 @@
-/**
- * Idle-range context compaction: summarize one turn-bounded surface span with
- * the agent's routed model and land it as a standard DSH compaction checkpoint
- * inside a standalone `turn: null` bracket. The compaction backend's
- * `compactRegion` only runs inside an open turn, so a human command between
- * turns performs the same transaction here.
- */
 import { randomUUID } from 'node:crypto'
 import type { CompactionId } from '@deepseek-ai/dsh-compaction'
 import type { MessageId } from '@deepseek-ai/dsh-llm'
@@ -18,14 +11,12 @@ import { RewindError } from './types.js'
 
 declare module '@deepseek-ai/dsh-llm/types' {
   interface LlmRequestPurposeMap {
-    /** One compaction checkpoint summary. */
     compaction: true
   }
 }
 
 declare module '@deepseek-ai/dsh-llm/message' {
   interface MessageSourceMap {
-    /** The replacement user message a compaction wrote. */
     'compact-checkpoint': {
       kind: 'compact-checkpoint'
       compactionId: CompactionId
@@ -34,17 +25,13 @@ declare module '@deepseek-ai/dsh-llm/message' {
   }
 }
 
-/** Which side of the selected turn the summary replaces. */
 export type CompactionDirection = 'before' | 'after'
 
-/** Max output tokens requested from the summarization call. */
 const SUMMARY_MAX_TOKENS = 8192
 
-/** Tags wrapping the structured summary inside the landed checkpoint node. */
 const SUMMARY_OPEN_TAG = '<compacted-summary>'
 const SUMMARY_CLOSE_TAG = '</compacted-summary>'
 
-/** Instruction appended after the replayed conversation, matching the DSH backend. */
 const COMPACTION_INSTRUCTION = [
   'You are now acting as a compaction engine for this AI coding assistant. Condense the conversation ABOVE into a structured checkpoint that lets another model resume the work with no loss of essential context.',
   '',
@@ -82,16 +69,13 @@ const COMPACTION_INSTRUCTION = [
   `- If the conversation already contains a ${SUMMARY_OPEN_TAG} block, it is a PRIOR checkpoint. Do not copy it forward verbatim: preserve still-true facts, drop stale ones, and merge newer information into a single consolidated summary under the same structure.`,
 ].join('\n')
 
-/** Framing that makes the replacement user message established context. */
 const CHECKPOINT_PREAMBLE =
   'This is an automatically generated checkpoint condensing an earlier span of the conversation to free up context. Treat the captured context as established background and build on it without restating it. Continue the task directly from the messages that follow, without acknowledging this checkpoint.'
 
-/** Minimal LLM seam the summarizer needs. */
 export interface LlmLike {
   stream(options: GenerateOptions): AsyncIterable<StreamChunk>
 }
 
-/** Minimal token-meter seam used for the compaction shadow price. */
 export interface TokenMeterLike {
   measure(session: Session): {
     readonly nodes: readonly { readonly seq: SessionSeq; readonly tokens: number; readonly heuristicTokens: number }[]
@@ -99,27 +83,19 @@ export interface TokenMeterLike {
   estimateMessage(message: { readonly content: readonly ContentBlock[] }): number
 }
 
-/** Agent fields the summarizer reads without depending on the agent package. */
 export interface CompactionAgentLike {
   readonly session: Session
   readonly options?: { readonly provider?: string; readonly model?: string }
 }
 
-/** One validated span of current surface positions to replace. */
 export interface CompactionPlan {
-  /** Target turn the user selected. */
   readonly turn: number
-  /** Which side of the turn is shadowed. */
   readonly direction: CompactionDirection
-  /** First shadowed surface node, inclusive. */
   readonly start: SessionSeq
-  /** Last shadowed surface node, inclusive. */
   readonly end: SessionSeq
-  /** Every shadowed surface node, in surface order. */
   readonly shadowed: readonly SessionSeq[]
 }
 
-/** Facts one committed compaction returns to the command. */
 export interface CompactionOutcome {
   readonly compactionId: string
   readonly summarySeq: SessionSeq
@@ -128,13 +104,11 @@ export interface CompactionOutcome {
   readonly summaryTokenCount: number
 }
 
-/** Surface operations and shadowed nodes recorded by earlier compactions. */
 interface CompactionState {
   readonly shadowed: ReadonlySet<number>
   readonly ranges: readonly { readonly start: number; readonly end: number }[]
 }
 
-/** First log position one surface node covers. */
 function coverStart(event: SessionEvent): number {
   const op = (event as { surfaceOp?: unknown }).surfaceOp
   if (typeof op === 'object' && op !== null && (op as { op?: unknown }).op === 'replace') {
@@ -143,7 +117,6 @@ function coverStart(event: SessionEvent): number {
   return event.seq as number
 }
 
-/** Whether one surface node is a replacement covering a log position. */
 function covers(event: SessionEvent, seq: number): boolean {
   const op = (event as { surfaceOp?: unknown }).surfaceOp
   if (typeof op !== 'object' || op === null || (op as { op?: unknown }).op !== 'replace') return false
@@ -151,7 +124,6 @@ function covers(event: SessionEvent, seq: number): boolean {
   return Number(range.startSeq) <= seq && seq <= Number(range.endSeq)
 }
 
-/** Collect every shadowed seq and replacement range written by compactions. */
 function compactionState(events: readonly SessionEvent[]): CompactionState {
   const shadowed = new Set<number>()
   const ranges: { start: number; end: number }[] = []
@@ -174,7 +146,6 @@ function compactionState(events: readonly SessionEvent[]): CompactionState {
   return { shadowed, ranges }
 }
 
-/** First human prompt event of one turn, when the log still records one. */
 function turnPrompt(events: readonly SessionEvent[], turn: number): SessionEvent | undefined {
   const start = events.find(event => event.type === 'turn/start' && event.data.turn === turn)
   if (start === undefined) return undefined
@@ -185,12 +156,6 @@ function turnPrompt(events: readonly SessionEvent[], turn: number): SessionEvent
     && (event.data as { source?: { kind?: unknown } }).source?.kind === 'user')
 }
 
-/**
- * Whether an earlier compaction already shadowed a turn's prompt.
- * @param events - complete session log.
- * @param turn - host-assigned turn to test.
- * @returns true when the turn is no longer part of the visible surface.
- */
 export function hiddenByCompaction(events: readonly SessionEvent[], turn: number): boolean {
   const prompt = turnPrompt(events, turn)
   if (prompt === undefined) return false
@@ -200,12 +165,6 @@ export function hiddenByCompaction(events: readonly SessionEvent[], turn: number
   return state.ranges.some(range => range.start <= seq && seq <= range.end)
 }
 
-/**
- * Turn-level summary markers: newest compaction per turn boundary. Used by the
- * list command to omit turns an earlier compaction already condensed.
- * @param events - complete session log.
- * @returns set of turns whose first prompt is shadowed.
- */
 export function compactedTurns(events: readonly SessionEvent[]): Set<number> {
   const state = compactionState(events)
   const turns = new Set<number>()
@@ -231,21 +190,12 @@ export function compactedTurns(events: readonly SessionEvent[]): Set<number> {
   return turns
 }
 
-/** Resolve one surface node's event from the loaded log. */
 function eventAt(bySeq: ReadonlyMap<number, SessionEvent>, seq: SessionSeq): SessionEvent {
   const event = bySeq.get(seq as number)
   if (event === undefined) throw new Error(`surface seq ${String(seq)} has no loaded event`)
   return event
 }
 
-/**
- * Plan the surface span one compaction mode replaces.
- * @param session - live session whose current surface is read.
- * @param events - complete session log at the same cut.
- * @param turn - target turn.
- * @param direction - summarize before or after the turn.
- * @returns the span, or null when the selected side is empty.
- */
 export function planCompaction(
   session: Session,
   events: readonly SessionEvent[],
@@ -258,7 +208,6 @@ export function planCompaction(
   for (const event of events) bySeq.set(event.seq as number, event)
   const nodes = session.surface.nodes
   if (nodes.length === 0) return null
-  // The first node may be a protected system prompt; never compact it.
   const head = eventAt(bySeq, nodes[0]!)
   const firstIndex = head.type === 'system/message' ? 1 : 0
   if (firstIndex >= nodes.length) return null
@@ -276,7 +225,6 @@ export function planCompaction(
     }
   }
   if (promptIndex < 0) {
-    // A replacement marker covering the turn means its surface nodes are gone.
     for (let index = firstIndex; index < nodes.length; index += 1) {
       if (covers(eventAt(bySeq, nodes[index]!), startEvent.seq as number)) return null
       if (coverStart(eventAt(bySeq, nodes[index]!)) >= (startEvent.seq as number)) return null
@@ -286,7 +234,6 @@ export function planCompaction(
   if (direction === 'before') {
     if (promptIndex <= firstIndex) return null
     const shadowed = nodes.slice(firstIndex, promptIndex)
-    // Injected context before the first human turn is not a conversation to condense.
     const hasHumanTurn = shadowed.some(seq => {
       const event = eventAt(bySeq, seq)
       return event.type === 'user/message'
@@ -299,7 +246,6 @@ export function planCompaction(
   return { turn, direction, start: shadowed[0]!, end: shadowed[shadowed.length - 1]!, shadowed }
 }
 
-/** Frame the model summary as the durable checkpoint body. */
 function frameSummary(summary: readonly ContentBlock[]): ContentBlock[] {
   return [
     { type: 'text', text: `${CHECKPOINT_PREAMBLE}\n\n${SUMMARY_OPEN_TAG}` },
@@ -308,7 +254,6 @@ function frameSummary(summary: readonly ContentBlock[]): ContentBlock[] {
   ]
 }
 
-/** Build the replay prefix (system head + shadowed messages) and instruction. */
 function summarizationMessages(
   session: Session,
   bySeq: ReadonlyMap<number, SessionEvent>,
@@ -327,7 +272,6 @@ function summarizationMessages(
   return messages
 }
 
-/** Route the summary through the agent's latest routed model. */
 function summarizeTarget(agent: CompactionAgentLike, session: Session): { provider: string; model: string } {
   const latest = session.requestHeader()?.config
   if (latest !== undefined && latest.provider.length > 0 && latest.model.length > 0) {
@@ -342,7 +286,6 @@ function summarizeTarget(agent: CompactionAgentLike, session: Session): { provid
     'No provider/model is available for summarization yet. Send one normal turn first.')
 }
 
-/** One summarization call's accumulated output. */
 interface SummaryCall {
   readonly blocks: ContentBlock[]
   readonly provider: string
@@ -351,7 +294,6 @@ interface SummaryCall {
   readonly finish: FinishReason | undefined
 }
 
-/** Run the routed summarization call and collect its text output. */
 async function callSummary(
   llm: LlmLike,
   session: Session,
@@ -393,7 +335,6 @@ async function callSummary(
   return { blocks, provider, model, ...(usage === undefined ? {} : { usage }), finish }
 }
 
-/** Reject a terminal summarization failure. */
 function summaryFailure(finish: FinishReason | undefined, blocks: readonly ContentBlock[]): Error | undefined {
   if (finish === undefined) return new Error('summarization ended without a finish reason')
   switch (finish.kind) {
@@ -410,7 +351,6 @@ function summaryFailure(finish: FinishReason | undefined, blocks: readonly Conte
   return undefined
 }
 
-/** Throw when the selected span is no longer the same replacement target. */
 function assertSpanStable(session: Session, plan: CompactionPlan): void {
   const nodes = session.surface.nodes
   const start = nodes.indexOf(plan.start)
@@ -426,16 +366,6 @@ function assertSpanStable(session: Session, plan: CompactionPlan): void {
   }
 }
 
-/**
- * Run one idle-range compaction transaction.
- * @param deps - LLM and token-meter seams resolved from the Host composition.
- * @param session - live session whose surface is replaced.
- * @param events - log used to build the summarization prefix.
- * @param plan - validated span to replace.
- * @param agent - routing options and session owner.
- * @param signal - cancellation for the request.
- * @returns committed compaction facts.
- */
 export async function compactPlan(
   deps: { readonly llm: LlmLike; readonly meter: TokenMeterLike },
   session: Session,
