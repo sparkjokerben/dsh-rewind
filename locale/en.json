@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Rewind",
-    "description": "Snapshot the Git work tree at each turn, rewind files and conversation inside the current session, and compact a turn range. Requires the GoofToken UI plugin."
+    "description": "Saves a Git work-tree checkpoint at every turn so you can rewind files, rewind the conversation, or compact a range of turns, and requires Gooftoken UI."
   }
 }
